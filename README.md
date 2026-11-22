@@ -18,9 +18,10 @@ and when the two disagree, a recruiter decides instead of the system guessing.
 
 ![InterviewIQ landing page](.github/assets/landing.jpg)
 
-> **Trying the demo:** sign up with any email to use it as a candidate. The backend runs on
-> a free tier that sleeps when idle, so the first request after a quiet spell can take
-> about a minute.
+> **Trying the demo:** click **See a sample report** or **Try the recruiter view** for a
+> read-only tour with no sign-up, or sign up with any email to take your own interview.
+> The backend runs on a free tier that sleeps when idle, so the first request after a
+> quiet spell can take about a minute (the site says so while it wakes).
 
 ---
 
@@ -145,6 +146,9 @@ a job that is retried or delivered twice can never score an answer twice.
 - **Prompt-injection defence.** Candidate text is fenced off as data, scanned for
   injection attempts, and checked on output. A suspected injection goes to a human and is
   never shown to the candidate.
+- **Degrades instead of failing.** When the AI provider's quota runs out, résumés are
+  read by keyword, questions come from a built-in bank (and are labelled as such), and
+  finished answers wait for the provider with a clear status instead of failing.
 - **Cost control.** Every AI call, including failed and cached ones, is written to a ledger
   that drives a per-user daily token budget and the recruiter's cost page.
 - **Runs on a free tier.** The whole backend (API, worker, Redis and an embedding model)
