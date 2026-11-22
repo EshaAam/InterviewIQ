@@ -28,6 +28,7 @@ from sqlalchemy.pool import NullPool
 from app.core.config import settings
 from app.models import LLMCall
 from app.providers import LLMProvider, get_provider
+from app.providers.base import LLMCircuitOpen, LLMRateLimited
 from app.services import ledger, pipeline
 from app.workers.celery_app import celery_app
 
@@ -80,7 +81,7 @@ def _with_retries(
     except pipeline.RETRYABLE as exc:
         error = exc  # `exc` is unbound when the except block ends; the lambda needs a name
         attempt = task.request.retries
-        if attempt >= settings.TASK_MAX_RETRIES:
+        if attempt >= settings.TASK_MAX_RETRIES or _wont_clear_soon(exc, attempt):
             _run(lambda db, p: give_up(db, p, error))
             return
         # 30 s, 60 s, 120 s, 240 s — long enough for a rate limit or a short
@@ -88,6 +89,17 @@ def _with_retries(
         raise task.retry(
             exc=exc, countdown=settings.TASK_RETRY_BASE_SECONDS * 2**attempt
         ) from exc
+
+
+def _wont_clear_soon(exc: Exception, attempt: int) -> bool:
+    """A quota or an open circuit will not clear within the backoff, so stop
+    after PROVIDER_FALLBACK_AFTER_RETRIES and let the fallback take over,
+    instead of keeping the candidate on a spinner for the full schedule."""
+    return (
+        settings.PROVIDER_FALLBACK_ENABLED
+        and isinstance(exc, (LLMRateLimited, LLMCircuitOpen))
+        and attempt >= settings.PROVIDER_FALLBACK_AFTER_RETRIES
+    )
 
 
 @celery_app.task(name="pipeline.parse_resume", bind=True, max_retries=None)
@@ -106,9 +118,7 @@ def generate_questions_task(self: Task, session_id: str) -> None:
     _with_retries(
         self,
         lambda db, p: pipeline.generate_questions(db, p, sid),
-        lambda db, p, exc: pipeline.give_up_session(
-            db, sid, pipeline.describe_failure("Generating your questions", exc)
-        ),
+        lambda db, p, exc: pipeline.give_up_generation(db, sid, exc),
     )
 
 
@@ -128,9 +138,7 @@ def build_report_task(self: Task, session_id: str) -> None:
     _with_retries(
         self,
         lambda db, p: pipeline.build_report(db, p, sid),
-        lambda db, p, exc: pipeline.give_up_session(
-            db, sid, pipeline.describe_failure("Grading your answers", exc)
-        ),
+        lambda db, p, exc: pipeline.hold_for_provider(db, sid, exc),
     )
 
 

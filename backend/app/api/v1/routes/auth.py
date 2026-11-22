@@ -9,6 +9,8 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, status
 
 from app.api.deps import CurrentUser, DbSession
+from app.core.config import settings
+from app.core.demo import DEMO_CANDIDATE_EMAIL, DEMO_RECRUITER_EMAIL, is_demo_email
 from app.core.security import (
     TokenError,
     create_access_token,
@@ -16,6 +18,8 @@ from app.core.security import (
     decode_token,
 )
 from app.schemas.auth import (
+    DemoLogin,
+    DemoLoginRequest,
     LoginRequest,
     RefreshRequest,
     RegisterRequest,
@@ -40,6 +44,11 @@ def _token_pair(user_id) -> TokenPair:
 
 @router.post("/register", response_model=UserRead, status_code=status.HTTP_201_CREATED)
 async def register(payload: RegisterRequest, db: DbSession) -> UserRead:
+    if is_demo_email(payload.email):
+        # Reserved for the seeded demo accounts, whether or not they exist yet.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Email already registered"
+        )
     try:
         user = await UserService(db).register(
             email=payload.email, password=payload.password
@@ -60,6 +69,36 @@ async def login(payload: LoginRequest, db: DbSession) -> TokenPair:
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
         ) from None
     return _token_pair(user.id)
+
+
+@router.post("/demo", response_model=DemoLogin)
+async def demo_login(payload: DemoLoginRequest, db: DbSession) -> DemoLogin:
+    """Sign in to the shared, read-only demo as a candidate or a recruiter.
+
+    No password: the accounts can change nothing (see `get_current_user`) and
+    a demo recruiter sees only demo candidates. 404 unless DEMO_ENABLED.
+    """
+    from app.services.demo import sample_session_id, seed_demo
+
+    if not settings.DEMO_ENABLED:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "The demo is not enabled on this server")
+
+    email = DEMO_CANDIDATE_EMAIL if payload.role == "candidate" else DEMO_RECRUITER_EMAIL
+    user = await UserService(db).get_by_email(email)
+    if user is None:
+        # Startup seeds it; this covers a database that was reset since.
+        await seed_demo(db)
+        user = await UserService(db).get_by_email(email)
+    if user is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The demo is not ready yet")
+
+    if payload.role == "candidate":
+        sample = await sample_session_id(db)
+        next_page = f"/reports/{sample}" if sample else "/interview"
+    else:
+        next_page = "/recruiter/review"
+    pair = _token_pair(user.id)
+    return DemoLogin(**pair.model_dump(), next=next_page)
 
 
 @router.post("/refresh", response_model=TokenPair)

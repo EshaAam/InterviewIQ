@@ -8,8 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
   apiFetch,
+  demoLogin,
   describeError,
   getFeatures,
+  onSlowRequests,
   getReportPdf,
   transcribeAnswer,
   uploadResume,
@@ -177,5 +179,55 @@ describe("request headers", () => {
     const blob = await getReportPdf("abc", { asRecruiter: true });
     expect(blob.size).toBe(4);
     expect(calls[0].url).toMatch(/\/recruiter\/sessions\/abc\/report\.pdf$/);
+  });
+});
+
+describe("a sleeping server", () => {
+  it("counts a request as slow only while it runs past a few seconds", async () => {
+    vi.useFakeTimers();
+    let answer!: (r: Response) => void;
+    serve(() => new Promise<Response>((resolve) => (answer = resolve)));
+    const seen: number[] = [];
+    const stop = onSlowRequests((count) => seen.push(count));
+
+    const pending = apiFetch("/health");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(seen).toEqual([0]); // a normal request never shows the banner
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(seen).toEqual([0, 1]);
+
+    answer(json({ status: "ok" }));
+    await pending;
+    expect(seen).toEqual([0, 1, 0]);
+    stop();
+    vi.useRealTimers();
+  });
+
+  it("does not count requests that are slow by nature", async () => {
+    vi.useFakeTimers();
+    let answer!: (r: Response) => void;
+    serve(() => new Promise<Response>((resolve) => (answer = resolve)));
+    const seen: number[] = [];
+    const stop = onSlowRequests((count) => seen.push(count));
+
+    const pending = getReportPdf("abc");
+    await vi.advanceTimersByTimeAsync(10_000);
+    answer(new Response(new Uint8Array([1]), { status: 200 }));
+    await pending;
+    expect(seen).toEqual([0]);
+    stop();
+    vi.useRealTimers();
+  });
+});
+
+describe("the demo", () => {
+  it("stores the demo tokens and returns the page to open", async () => {
+    serve(() =>
+      json({ access_token: "a", refresh_token: "r", token_type: "bearer", next: "/reports/s1" }),
+    );
+    await expect(demoLogin("candidate")).resolves.toBe("/reports/s1");
+    expect(getAccessToken()).toBe("a");
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ role: "candidate" });
+    expect(headerOf(calls[0], "Authorization")).toBeNull();
   });
 });

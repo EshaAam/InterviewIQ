@@ -8,11 +8,12 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.demo import READ_ONLY_DETAIL, is_demo_email
 from app.core.security import TokenError, decode_token
 from app.db.session import get_db
 from app.models.user import User, UserRole
@@ -29,7 +30,12 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl=f"{settings.API_V1_PREFIX}/auth/lo
 DbSession = Annotated[AsyncSession, Depends(get_db, scope="function")]
 
 
+#: Methods a read-only demo account may use.
+_READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
 async def get_current_user(
+    request: Request,
     token: Annotated[str, Depends(oauth2_scheme)],
     db: DbSession,
 ) -> User:
@@ -46,6 +52,10 @@ async def get_current_user(
     user = await UserService(db).get_by_id(user_id)
     if user is None:
         raise credentials_error
+    # The demo accounts are shared by every visitor, so nothing they do may
+    # change anything: one choke point here rather than a check per route.
+    if request.method not in _READ_METHODS and is_demo_email(user.email):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=READ_ONLY_DETAIL)
     return user
 
 

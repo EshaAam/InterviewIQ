@@ -120,10 +120,11 @@ async def test_give_up_without_an_exception_leaves_no_reason(db_session):
 async def test_a_rate_limited_upload_surfaces_the_real_reason(
     auth_client: AsyncClient, provider: FakeProvider
 ):
-    """What the candidate actually sees after the quota wall."""
+    """What the candidate actually sees after the quota wall, when the résumé
+    names nothing the question bank knows (otherwise it is read by keyword)."""
     provider.register(SkillExtractionResult, LLMRateLimited("all 3 keys rate-limited"))
 
-    created = await auth_client.post(f"{API}/resumes", json={"text": "python fastapi"})
+    created = await auth_client.post(f"{API}/resumes", json={"text": "cobol and fortran"})
     resume_id = created.json()["id"]
 
     body = (await auth_client.get(f"{API}/resumes/{resume_id}")).json()
@@ -148,7 +149,7 @@ async def test_a_retry_that_succeeds_clears_an_earlier_reason(
     from app.providers.canned import default_canned_responses
 
     provider.register(SkillExtractionResult, LLMRateLimited("429"))
-    created = await auth_client.post(f"{API}/resumes", json={"text": "python"})
+    created = await auth_client.post(f"{API}/resumes", json={"text": "cobol"})
     resume_id = uuid.UUID(created.json()["id"])
 
     resume = await db_session.get(Resume, resume_id)

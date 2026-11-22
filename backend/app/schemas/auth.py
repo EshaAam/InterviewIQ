@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field
 
+from app.core.demo import is_demo_email
 from app.models.user import UserRole
 
 
@@ -48,3 +50,19 @@ class UserRead(BaseModel):
     email: EmailStr
     role: UserRole
     created_at: datetime
+
+    @computed_field
+    @property
+    def is_demo(self) -> bool:
+        """A shared, read-only demo account: the UI says so and hides writes."""
+        return is_demo_email(self.email)
+
+
+class DemoLoginRequest(BaseModel):
+    role: Literal["candidate", "recruiter"]
+
+
+class DemoLogin(TokenPair):
+    """A token pair for a demo account, plus the page worth opening first."""
+
+    next: str

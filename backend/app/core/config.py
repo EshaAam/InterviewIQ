@@ -247,6 +247,26 @@ class Settings(BaseSettings):
     # whatever restarted the container are picked up promptly.
     REAPER_FIRST_SWEEP_SECONDS: float = 60.0
 
+    # --- When the AI provider is out of quota or down ---
+    # Instead of failing, read the résumé by keyword and draw questions from the
+    # built-in bank (app/services/question_bank.py), and let grading wait for
+    # the provider to come back. Off restores fail-with-a-reason everywhere.
+    PROVIDER_FALLBACK_ENABLED: bool = True
+    # A rate limit or open circuit falls back after this many task retries
+    # rather than all TASK_MAX_RETRIES: a daily quota will not clear in minutes,
+    # and the candidate is watching a spinner meanwhile.
+    PROVIDER_FALLBACK_AFTER_RETRIES: int = 1
+    # How long finished answers wait for the provider before the interview is
+    # failed. Long enough for a daily quota to reset. The reaper re-dispatches
+    # grading every REAPER_EVALUATING_AFTER_MINUTES meanwhile.
+    GRADING_WAIT_HOURS: float = 26.0
+
+    # --- Public demo ---
+    # Seeds a read-only demo candidate and recruiter at startup and enables
+    # POST /auth/demo, so a visitor can see a finished report and the review
+    # queue without signing up or spending any AI quota.
+    DEMO_ENABLED: bool = False
+
     @model_validator(mode="after")
     def _refuse_weak_secret_outside_local(self) -> Settings:
         """Signing tokens with a guessable key means anyone can mint them.

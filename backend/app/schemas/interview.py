@@ -52,6 +52,8 @@ class SessionRead(BaseModel):
     state: SessionState
     expires_at: datetime | None = None
     failure_reason: str | None = None
+    # Why it is waiting, e.g. for the AI provider's quota to reset.
+    status_note: str | None = None
     answered: int = 0
     total_questions: int = 0
     # Distinct question topics, in question order — what the interview covers.

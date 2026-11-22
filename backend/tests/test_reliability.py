@@ -60,8 +60,11 @@ async def _answer_all(client: AsyncClient, sid: str) -> None:
 
 
 async def test_transient_generation_failure_gives_up_with_a_reason(
-    auth_client: AsyncClient, provider: FakeProvider, db_session
+    auth_client: AsyncClient, provider: FakeProvider, db_session, monkeypatch
 ) -> None:
+    # With the question-bank fallback on, this interview would go ahead
+    # instead (test_provider_fallback.py); this is the path without it.
+    monkeypatch.setattr(settings, "PROVIDER_FALLBACK_ENABLED", False)
     provider.register(QuestionGenerationResult, LLMTransientError("503 from provider"))
     rid = (await auth_client.post(f"{API}/resumes", json={"text": "python"})).json()["id"]
     sid = (await auth_client.post(f"{API}/sessions", json={"resume_id": rid})).json()["id"]
@@ -83,14 +86,18 @@ async def test_transient_parse_failure_marks_resume_failed(
     auth_client: AsyncClient, provider: FakeProvider
 ) -> None:
     provider.register(SkillExtractionResult, LLMTransientError("rate limited"))
-    rid = (await auth_client.post(f"{API}/resumes", json={"text": "python"})).json()["id"]
+    # Nothing the question bank knows, so no keyword fallback either.
+    rid = (await auth_client.post(f"{API}/resumes", json={"text": "cobol"})).json()["id"]
     body = (await auth_client.get(f"{API}/resumes/{rid}")).json()
     assert body["parse_status"] == "failed"
 
 
 async def test_transient_grading_failure_fails_session_and_keeps_nothing(
-    auth_client: AsyncClient, provider: FakeProvider, db_session
+    auth_client: AsyncClient, provider: FakeProvider, db_session, monkeypatch
 ) -> None:
+    # With the fallback on, grading waits for the provider instead
+    # (test_provider_fallback.py); this is the path without it.
+    monkeypatch.setattr(settings, "PROVIDER_FALLBACK_ENABLED", False)
     sid = await _start_interview(auth_client)
     await _answer_all(auth_client, sid)
     provider.register(AnswerEvaluationResult, LLMTransientError("provider down"))

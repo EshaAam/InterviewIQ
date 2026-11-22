@@ -84,15 +84,19 @@ const PREPARING: SessionState[] = ["CREATED", "PARSING", "GENERATING_QS"];
 const WAITS: Record<WaitPhase, { settled: (s: Session) => boolean; timeoutMs: number }> = {
   // The worker is writing questions.
   preparing: { settled: (s) => !PREPARING.includes(s.state), timeoutMs: WORKER_WAIT_MS },
-  // The worker is grading and building the report.
-  grading: { settled: (s) => s.state !== "EVALUATING", timeoutMs: WORKER_WAIT_MS },
+  // The worker is grading and building the report. A status note means it is
+  // paused for the AI provider, for hours: stop asking and say so.
+  grading: {
+    settled: (s) => s.state !== "EVALUATING" || s.status_note !== null,
+    timeoutMs: WORKER_WAIT_MS,
+  },
   // Our clock says time's up; ask until the server agrees (clocks drift).
   deadline: { settled: (s) => s.state !== "IN_PROGRESS", timeoutMs: 2 * 60_000 },
 };
 
 function waitPhaseOf(session: Session, deadlinePassed: boolean): WaitPhase | null {
   if (PREPARING.includes(session.state)) return "preparing";
-  if (session.state === "EVALUATING") return "grading";
+  if (session.state === "EVALUATING" && session.status_note === null) return "grading";
   if (session.state === "IN_PROGRESS" && deadlinePassed) return "deadline";
   return null;
 }
@@ -822,7 +826,11 @@ function Scoring({
       detail: `${session.answered} of ${session.total_questions} received`,
       state: "done",
     },
-    { label: "Grading each answer twice", detail: "In progress", state: "active" },
+    {
+      label: "Grading each answer twice",
+      detail: session.status_note ? "Paused — waiting for the AI provider" : "In progress",
+      state: "active",
+    },
     { label: "Checking where the two grades disagree", state: "todo" },
     { label: "Building your report", state: "todo" },
   ] as const;
@@ -899,6 +907,12 @@ function Scoring({
               </motion.li>
             ))}
           </ol>
+
+          {session.status_note && (
+            <Notice tone="warn" title="Grading is paused" role="status">
+              {session.status_note}
+            </Notice>
+          )}
 
           <WaitNotice health={health} onKeepWaiting={onKeepWaiting}>
             Grading is taking longer than usual. Your answers are saved — your report will

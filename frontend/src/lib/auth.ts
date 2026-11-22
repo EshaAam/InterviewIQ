@@ -26,6 +26,8 @@ export type User = {
   email: string;
   role: UserRole;
   created_at: string;
+  /** A shared, read-only demo account: writes are refused by the server. */
+  is_demo: boolean;
 };
 
 export function getAccessToken(): string | null {

@@ -15,6 +15,7 @@ import { ArrowDown, Check, FileText, Mic, ShieldCheck, Upload } from "lucide-rea
 import { RESUME_EXTENSIONS, resumeProblem } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import { EASE, PulseDot } from "@/components/motion";
+import { DemoButtons } from "@/components/demo-buttons";
 
 const LINE_ONE = ["Interviews", "that", "grade", "fairly,"];
 const LINE_TWO = ["and", "show", "their", "work."];
@@ -138,6 +139,16 @@ export function Hero({ signedIn, onStart }: { signedIn: boolean; onStart: (file?
               />
             </a>
           </motion.div>
+
+          {!signedIn && (
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.7, ease: EASE, delay: 1.0 }}
+            >
+              <DemoButtons tone="dark" />
+            </motion.div>
+          )}
 
           <motion.ul
             initial={{ opacity: 0 }}

@@ -70,6 +70,12 @@ export type Session = {
   state: SessionState;
   expires_at: string | null;
   failure_reason: string | null;
+  /**
+   * Why the session is waiting, when its state alone would mislead — e.g.
+   * answers held (EVALUATING) until the AI provider's quota resets. Null
+   * otherwise; cleared when the wait ends.
+   */
+  status_note: string | null;
   answered: number;
   total_questions: number;
   /** Distinct question topics, in question order. Empty until questions exist. */
@@ -124,6 +130,7 @@ export type GroundingStatus =
   | "not_covered"
   | "no_skills"
   | "rag_disabled"
+  | "question_bank"
   | "unknown";
 
 /** A passage behind a concept the candidate missed. */
@@ -307,10 +314,51 @@ export type OverrideResult = {
   session_state: SessionState | null;
 };
 
-type FetchOptions = RequestInit & { skipAuth?: boolean };
+// --- Slow requests ---
+//
+// The free-tier backend sleeps when idle and takes up to a minute to wake. A
+// request that has not answered after SLOW_AFTER_MS is counted here, and the
+// <ServerWaking> banner subscribes to the count, so the person sees "waking
+// the server" instead of a spinner that looks broken. Requests that are slow
+// by nature (transcription, PDFs) pass `expectSlow` and are not counted.
+
+const SLOW_AFTER_MS = 4000;
+let slowRequests = 0;
+const slowListeners = new Set<(count: number) => void>();
+
+/** Subscribe to the number of requests currently running slow. */
+export function onSlowRequests(listener: (count: number) => void): () => void {
+  slowListeners.add(listener);
+  listener(slowRequests);
+  return () => {
+    slowListeners.delete(listener);
+  };
+}
+
+function setSlowRequests(count: number): void {
+  slowRequests = count;
+  for (const listener of slowListeners) listener(count);
+}
+
+/** Run `work`, counting it as slow for as long as it runs past SLOW_AFTER_MS. */
+async function trackSlow<T>(work: Promise<T>): Promise<T> {
+  let counted = false;
+  const timer = setTimeout(() => {
+    counted = true;
+    setSlowRequests(slowRequests + 1);
+  }, SLOW_AFTER_MS);
+  try {
+    return await work;
+  } finally {
+    clearTimeout(timer);
+    if (counted) setSlowRequests(slowRequests - 1);
+  }
+}
+
+type FetchOptions = RequestInit & { skipAuth?: boolean; expectSlow?: boolean };
 
 async function rawFetch(path: string, init: FetchOptions): Promise<Response> {
-  const { skipAuth, ...rest } = init;
+  const { skipAuth, expectSlow, ...rest } = init;
   // `new Headers(...)` accepts every shape a caller might pass (plain object,
   // array of pairs, or a Headers instance) — spreading only handled the first.
   const headers = new Headers(rest.headers);
@@ -322,7 +370,8 @@ async function rawFetch(path: string, init: FetchOptions): Promise<Response> {
   }
   const token = skipAuth ? null : getAccessToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  return fetch(`${BASE_URL}${path}`, { ...rest, headers });
+  const sent = fetch(`${BASE_URL}${path}`, { ...rest, headers });
+  return expectSlow ? sent : trackSlow(sent);
 }
 
 /**
@@ -423,7 +472,9 @@ async function errorDetail(response: Response): Promise<string> {
  * API is already up. Failure is irrelevant, so nothing is surfaced.
  */
 export function wakeBackend(): void {
-  fetch(`${BASE_URL}/health`, { cache: "no-store" }).catch(() => {});
+  // Counted as slow like any request, so a visitor arriving at a sleeping
+  // server sees it waking while they read, not only after they click.
+  trackSlow(fetch(`${BASE_URL}/health`, { cache: "no-store" })).catch(() => {});
 }
 
 // --- Auth ---
@@ -448,6 +499,22 @@ export async function register(email: string, password: string): Promise<User> {
     body: JSON.stringify({ email, password }),
     skipAuth: true,
   });
+}
+
+export type DemoRole = "candidate" | "recruiter";
+
+/**
+ * Sign in to the shared, read-only demo. Returns the page worth opening first
+ * (the sample report, or the review queue).
+ */
+export async function demoLogin(role: DemoRole): Promise<string> {
+  const { next, ...pair } = await apiFetch<TokenPair & { next: string }>("/auth/demo", {
+    method: "POST",
+    body: JSON.stringify({ role }),
+    skipAuth: true,
+  });
+  storeTokens(pair);
+  return next;
 }
 
 export function me(): Promise<User> {
@@ -588,7 +655,11 @@ export function transcribeAnswer(
   const body = new FormData();
   body.append("question_id", questionId);
   body.append("audio", audio, audioFilename(audio.type));
-  return apiFetch<Transcript>(`/sessions/${sessionId}/transcribe`, { method: "POST", body });
+  return apiFetch<Transcript>(`/sessions/${sessionId}/transcribe`, {
+    method: "POST",
+    body,
+    expectSlow: true, // transcription takes seconds by nature
+  });
 }
 
 function audioFilename(mime: string): string {
@@ -619,7 +690,7 @@ export async function getReportPdf(
   const path = asRecruiter
     ? `/recruiter/sessions/${sessionId}/report.pdf`
     : `/sessions/${sessionId}/report.pdf`;
-  return (await request(path)).blob();
+  return (await request(path, { expectSlow: true })).blob();
 }
 
 // --- Skill evidence map ---

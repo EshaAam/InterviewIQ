@@ -103,11 +103,7 @@ class InlineDispatcher:
             lambda: pipeline.generate_questions(
                 self.db, self.provider, session_id, embedder=self.embedder
             ),
-            lambda exc: pipeline.give_up_session(
-                self.db,
-                session_id,
-                pipeline.describe_failure("Generating your questions", exc),
-            ),
+            lambda exc: pipeline.give_up_generation(self.db, session_id, exc),
         )
 
     async def evaluate_answer(self, answer_id: uuid.UUID) -> None:
@@ -124,11 +120,7 @@ class InlineDispatcher:
     async def build_report(self, session_id: uuid.UUID) -> None:
         await self._attempt(
             lambda: pipeline.build_report(self.db, self.provider, session_id),
-            lambda exc: pipeline.give_up_session(
-                self.db,
-                session_id,
-                pipeline.describe_failure("Grading your answers", exc),
-            ),
+            lambda exc: pipeline.hold_for_provider(self.db, session_id, exc),
         )
 
 

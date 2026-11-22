@@ -33,8 +33,29 @@ async def _schedule_reaper() -> None:
             logger.exception("could not enqueue the stale-session sweep")
 
 
+async def _seed_demo() -> None:
+    """Make sure the public demo has its accounts and interviews.
+
+    Idempotent and cheap (no model, no queue), so it runs on every start. A
+    failure is logged rather than raised: the demo is not worth refusing to
+    serve real candidates over, and POST /auth/demo seeds on demand anyway.
+    """
+    from app.db.session import async_session_factory
+    from app.services.demo import seed_demo
+
+    try:
+        async with async_session_factory() as db:
+            if await seed_demo(db):
+                logger.info("seeded the demo accounts")
+            await db.commit()
+    except Exception:
+        logger.exception("could not seed the demo accounts")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    if settings.DEMO_ENABLED:
+        await _seed_demo()
     reaper = asyncio.create_task(_schedule_reaper()) if settings.REAPER_IN_API else None
     try:
         yield

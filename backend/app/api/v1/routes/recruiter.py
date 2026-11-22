@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 
 from app.api.deps import CurrentUser, DbSession, require_role
 from app.core.config import settings
+from app.core.demo import DEMO_CANDIDATE_EMAILS, is_demo_email
 from app.models import (
     Answer,
     Evaluation,
@@ -57,9 +58,22 @@ router = APIRouter(
 )
 
 
+def _hidden_from(viewer: User, candidate_email: str) -> bool:
+    """A demo recruiter is shared by every visitor to the public site, so it
+    sees only the demo candidates, never a real person's interviews."""
+    return is_demo_email(viewer.email) and candidate_email not in DEMO_CANDIDATE_EMAILS
+
+
+def _scoped(query, viewer: User):  # noqa: ANN001, ANN202 - any Select joined to User
+    if is_demo_email(viewer.email):
+        return query.where(User.email.in_(DEMO_CANDIDATE_EMAILS))
+    return query
+
+
 @router.get("/sessions", response_model=list[RecruiterSessionRead])
 async def list_sessions(
     db: DbSession,
+    viewer: CurrentUser,
     state: SessionState | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -71,6 +85,7 @@ async def list_sessions(
     )
     if state is not None:
         query = query.where(InterviewSession.state == state)
+    query = _scoped(query, viewer)
     rows = (await db.execute(query.limit(limit).offset(offset))).all()
     flagged = await flagged_sessions(db, (s.id for s, _ in rows))
     return [
@@ -87,7 +102,9 @@ async def list_sessions(
 
 
 @router.get("/sessions/{session_id}", response_model=RecruiterSessionDetail)
-async def session_detail(session_id: uuid.UUID, db: DbSession) -> RecruiterSessionDetail:
+async def session_detail(
+    session_id: uuid.UUID, db: DbSession, viewer: CurrentUser
+) -> RecruiterSessionDetail:
     """One interview end to end: candidate, every question with its answers
     and their grades, and the report if there is one."""
     row = (
@@ -97,7 +114,7 @@ async def session_detail(session_id: uuid.UUID, db: DbSession) -> RecruiterSessi
             .where(InterviewSession.id == session_id)
         )
     ).one_or_none()
-    if row is None:
+    if row is None or _hidden_from(viewer, row[1]):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
     session, email = row
 
@@ -174,7 +191,9 @@ async def session_detail(session_id: uuid.UUID, db: DbSession) -> RecruiterSessi
     response_class=Response,
     responses={200: {"content": {"application/pdf": {}}}},
 )
-async def session_report_pdf(session_id: uuid.UUID, db: DbSession) -> Response:
+async def session_report_pdf(
+    session_id: uuid.UUID, db: DbSession, viewer: CurrentUser
+) -> Response:
     """The recruiter's copy: adds the candidate's email and integrity signals."""
     row = (
         await db.execute(
@@ -183,7 +202,7 @@ async def session_report_pdf(session_id: uuid.UUID, db: DbSession) -> Response:
             .where(InterviewSession.id == session_id)
         )
     ).one_or_none()
-    if row is None:
+    if row is None or _hidden_from(viewer, row[1]):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
     session, email = row
     report = await db.scalar(select(Report).where(Report.session_id == session_id))
@@ -196,11 +215,13 @@ async def session_report_pdf(session_id: uuid.UUID, db: DbSession) -> Response:
 
 
 @router.get("/candidates/{user_id}/skill-map", response_model=SkillMapRead)
-async def candidate_skill_map(user_id: uuid.UUID, db: DbSession) -> SkillMapRead:
+async def candidate_skill_map(
+    user_id: uuid.UUID, db: DbSession, viewer: CurrentUser
+) -> SkillMapRead:
     """One candidate across all their interviews: what they have demonstrated,
     where they are weak, and what on their résumé nobody has asked about."""
     candidate = await db.get(User, user_id)
-    if candidate is None:
+    if candidate is None or _hidden_from(viewer, candidate.email):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Candidate not found")
     skill_map = await build_skill_map(db, user_id)
     skill_map.candidate_email = candidate.email
@@ -210,6 +231,7 @@ async def candidate_skill_map(user_id: uuid.UUID, db: DbSession) -> SkillMapRead
 @router.get("/evaluations", response_model=EvaluationReviewPage)
 async def review_queue(
     db: DbSession,
+    viewer: CurrentUser,
     needs_review: bool = True,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -223,6 +245,7 @@ async def review_queue(
     )
     if needs_review:
         base = base.where(Evaluation.needs_review.is_(True))
+    base = _scoped(base, viewer)
 
     total = await db.scalar(select(func.count()).select_from(base.subquery()))
     result = await db.execute(

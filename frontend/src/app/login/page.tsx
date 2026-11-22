@@ -9,6 +9,7 @@ import { ApiError, login, me, register } from "@/lib/api";
 import { usePendingResume } from "@/lib/pending-resume";
 import { destinationFor, useUser } from "@/lib/use-user";
 import { Logo } from "@/components/brand";
+import { DemoButtons } from "@/components/demo-buttons";
 import { EASE, Stagger, StaggerItem } from "@/components/motion";
 import { Button, ErrorBanner, Field } from "@/components/ui";
 
@@ -218,6 +219,10 @@ export default function LoginPage() {
               {mode === "signin" ? "No account? Create one." : "Already have an account? Sign in."}
             </button>
           </form>
+
+          <div className="mt-8 border-t border-line-soft pt-6">
+            <DemoButtons />
+          </div>
         </motion.div>
 
         {/* After the form in the DOM so Email stays the first Tab stop;

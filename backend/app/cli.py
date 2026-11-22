@@ -6,6 +6,7 @@
     python -m app.cli recalibrate
     python -m app.cli ingest-kb
     python -m app.cli label-grading
+    python -m app.cli seed-demo [--reset]
 
 In Docker: `docker compose exec api python -m app.cli create-recruiter ...`.
 
@@ -70,6 +71,15 @@ async def _run_user_command(args: argparse.Namespace) -> str:
             message = await promote(db, args.email)
         await db.commit()
         return message
+
+
+async def _seed_demo(args: argparse.Namespace) -> str:
+    from app.services.demo import seed_demo
+
+    async with async_session_factory() as db:
+        wrote = await seed_demo(db, reset=args.reset)
+        await db.commit()
+    return "Seeded the demo accounts." if wrote else "The demo is already seeded."
 
 
 # --- evaluation ------------------------------------------------------------
@@ -410,6 +420,13 @@ def main() -> None:
         "email"
     )
 
+    seed = commands.add_parser(
+        "seed-demo", help="create the read-only demo candidate, recruiter and interviews"
+    )
+    seed.add_argument(
+        "--reset", action="store_true", help="delete the demo accounts first and reseed"
+    )
+
     run_eval = commands.add_parser("eval-grading", help="score the golden set, print metrics")
     run_eval.add_argument(
         "--runs", type=int, default=1, help="grade each item N times to measure stability"
@@ -489,6 +506,8 @@ def main() -> None:
     match args.command:
         case "create-recruiter" | "promote":
             print(asyncio.run(_run_user_command(args)))
+        case "seed-demo":
+            print(asyncio.run(_seed_demo(args)))
         case "eval-grading":
             asyncio.run(_eval_grading(args))
         case "recalibrate":

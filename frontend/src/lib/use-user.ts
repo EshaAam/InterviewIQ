@@ -54,14 +54,14 @@ function useHasToken(): boolean | undefined {
  */
 let signingOut = false;
 
-/** Sign out and go to the public landing page. */
-export function useSignOut(): () => void {
+/** Sign out and go to the public landing page (or `to`). */
+export function useSignOut(to = "/"): () => void {
   const router = useRouter();
   return useCallback(() => {
     signingOut = true;
     clearTokens();
-    router.replace("/");
-  }, [router]);
+    router.replace(to);
+  }, [router, to]);
 }
 
 export function useUser({ redirectTo = "/login" }: { redirectTo?: string | null } = {}) {

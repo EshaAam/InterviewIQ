@@ -73,3 +73,9 @@ services:
         value: "5"
       - key: REAPER_EVALUATING_AFTER_MINUTES
         value: "10"
+
+      # A read-only demo candidate and recruiter, seeded at startup, so a
+      # visitor can open a finished report and the review queue in one click
+      # without signing up or spending AI quota. See app/services/demo.py.
+      - key: DEMO_ENABLED
+        value: "true"

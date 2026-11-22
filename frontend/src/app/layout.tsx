@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { Analytics } from "@vercel/analytics/next";
 import { MotionProvider } from "@/components/motion";
+import { ServerWaking } from "@/components/server-waking";
 import "./globals.css";
 
 // Geist for everything — headings get tighter tracking and heavier weights
@@ -35,7 +36,10 @@ export default function RootLayout({
       className={`${geist.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="flex min-h-full flex-col">
-        <MotionProvider>{children}</MotionProvider>
+        <MotionProvider>
+          {children}
+          <ServerWaking />
+        </MotionProvider>
         <Analytics />
       </body>
     </html>

@@ -35,6 +35,8 @@ class GroundingStatus(StrEnum):
     NO_SKILLS = "no_skills"
     #: `RAG_ENABLED` was false when the question was generated.
     RAG_DISABLED = "rag_disabled"
+    #: Drawn from the built-in bank because the AI provider was unavailable.
+    QUESTION_BANK = "question_bank"
     #: Ungrounded, generated before the reason was recorded.
     UNKNOWN = "unknown"
 

@@ -46,6 +46,10 @@ class InterviewSession(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     # Set when a terminal-failure state is entered; nulled on recovery.
     failure_reason: Mapped[str | None] = mapped_column(String(500), default=None)
+    # Why a session is waiting, when its state alone would mislead: answers
+    # held for the AI provider's quota to reset are EVALUATING for hours.
+    # Cleared when the wait ends.
+    status_note: Mapped[str | None] = mapped_column(String(500), default=None)
     # Server-authoritative deadline. The client is never trusted with time.
     expires_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), default=None

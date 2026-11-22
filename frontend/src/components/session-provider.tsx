@@ -2,8 +2,8 @@
 
 import { createContext, useContext, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ShieldAlert } from "lucide-react";
-import { homeFor, useUser } from "@/lib/use-user";
+import { Eye, ShieldAlert } from "lucide-react";
+import { homeFor, useSignOut, useUser } from "@/lib/use-user";
 import { type User, type UserRole } from "@/lib/auth";
 import { HeroSlot } from "./page-hero";
 import { SiteFooter } from "./site-footer";
@@ -49,8 +49,42 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             pulls itself back up under it. */}
         <main className="flex flex-1 flex-col pt-18">{children}</main>
         <SiteFooter />
+        {user.is_demo && <DemoBanner role={user.role} />}
       </HeroSlot.Provider>
     </SignedInUser.Provider>
+  );
+}
+
+/**
+ * Says the account is a shared demo, so a refused upload or override is not a
+ * surprise, and offers the way out to a real account. Pinned to the bottom: a
+ * PageHero pulls itself up under the nav, so a bar at the top of <main> would
+ * be covered on half the pages. The spacer keeps it off the footer's end.
+ */
+function DemoBanner({ role }: { role: UserRole }) {
+  const signUp = useSignOut("/login");
+  return (
+    <>
+      <div aria-hidden="true" className="h-14" />
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-accent-ring bg-accent-soft shadow-card">
+        <div className="mx-auto flex w-full max-w-280 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 text-sm sm:px-6">
+          <Eye aria-hidden="true" className="size-4 shrink-0 text-accent" />
+          <span className="min-w-0 flex-1 text-ink-2">
+            <span className="font-semibold text-ink">Read-only demo.</span>{" "}
+            {role === "recruiter"
+              ? "Sample candidates only; overriding a score is switched off."
+              : "A sample candidate's interviews; uploading and answering are switched off."}
+          </span>
+          <button
+            type="button"
+            onClick={signUp}
+            className="cursor-pointer font-semibold text-accent underline-offset-4 hover:text-brand hover:underline"
+          >
+            Run your own interview
+          </button>
+        </div>
+      </div>
+    </>
   );
 }
 

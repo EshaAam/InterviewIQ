@@ -582,6 +582,8 @@ const UNGROUNDED_REASON: Record<GroundingStatus, string> = {
     "Not grounded: no skills were extracted from the résumé to look up reference material for.",
   rag_disabled:
     "Not grounded: source retrieval was switched off when this interview was generated.",
+  question_bank:
+    "From the built-in question bank: the AI provider was unavailable, so this question was not written from this résumé.",
   unknown: "Not grounded — the answer key came from the model, not from a cited source.",
 };
 

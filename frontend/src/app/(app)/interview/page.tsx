@@ -9,6 +9,7 @@ import {
   ChevronRight,
   CircleCheck,
   ClipboardList,
+  Clock,
   FileText,
   Hourglass,
   Layers,
@@ -364,9 +365,20 @@ function SessionRow({ session }: { session: SessionSummary }) {
             {name}
             {tags()}
           </div>
-          <span className="flex items-center gap-2 text-sm text-ink-2">
-            <Loader2 aria-hidden="true" className="size-4 animate-spin text-accent" />
-            {session.state === "EVALUATING" ? "Scoring your answers" : "Writing your questions"}
+          <span
+            className="flex items-center gap-2 text-sm text-ink-2"
+            title={session.status_note ?? undefined}
+          >
+            {session.status_note ? (
+              <Clock aria-hidden="true" className="size-4 text-warn" />
+            ) : (
+              <Loader2 aria-hidden="true" className="size-4 animate-spin text-accent" />
+            )}
+            {session.status_note
+              ? "Grading paused — resumes automatically"
+              : session.state === "EVALUATING"
+                ? "Scoring your answers"
+                : "Writing your questions"}
             <ChevronRight
               aria-hidden="true"
               className="size-4 text-accent transition-transform duration-250 group-hover:translate-x-0.75"

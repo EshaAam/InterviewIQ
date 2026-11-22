@@ -48,10 +48,11 @@ export default function ReportPage({
     (async () => {
       let latest = await getSession(sessionId);
       setSession(latest);
-      if (latest.state === "EVALUATING") {
+      if (latest.state === "EVALUATING" && latest.status_note === null) {
         latest = await pollUntil(
           () => getSession(sessionId),
-          (s) => s.state !== "EVALUATING",
+          // A status note means grading is paused for hours: stop asking.
+          (s) => s.state !== "EVALUATING" || s.status_note !== null,
           { signal: controller.signal, timeoutMs: WORKER_WAIT_MS },
         );
         setSession(latest);
@@ -90,10 +91,13 @@ export default function ReportPage({
             Your report is on its way
           </h1>
           <p className="flex items-center gap-2 text-ink-2">
-            {!slow && <Loader2 aria-hidden="true" className="size-4 animate-spin text-accent" />}
-            {slow
-              ? "Grading is taking longer than usual. Your answers are saved — reload this page later to see the result."
-              : "Your answers are being graded. This page will show the report as soon as it's ready."}
+            {!slow && !session.status_note && (
+              <Loader2 aria-hidden="true" className="size-4 animate-spin text-accent" />
+            )}
+            {session.status_note ??
+              (slow
+                ? "Grading is taking longer than usual. Your answers are saved — reload this page later to see the result."
+                : "Your answers are being graded. This page will show the report as soon as it's ready.")}
           </p>
         </Card>
       </Shell>

@@ -36,6 +36,7 @@ from app.models import (
     Answer,
     Evaluation,
     ExtractedSkill,
+    GroundingStatus,
     InterviewSession,
     KBChunk,
     KBCoverageMiss,
@@ -62,7 +63,7 @@ from app.schemas.pipeline import (
     QuestionGenerationResult,
     SkillExtractionResult,
 )
-from app.services import job_match, ledger
+from app.services import job_match, ledger, question_bank
 from app.services.citations import snapshot_chunks
 from app.services.grading import grade
 from app.services.grounding import GroundedContext, build_context
@@ -154,6 +155,15 @@ async def _complete_metered(
         except LLMCircuitOpen:
             await _meter(
                 db, provider, prompt_tokens=0, completion_tokens=0, status="circuit_open",
+                **meter,
+            )
+            raise
+        except LLMRateLimited:
+            # Refused before any tokens were processed, so it costs nothing.
+            # Charging the prompt here would also eat the candidate's daily
+            # budget while their answers wait out a quota.
+            await _meter(
+                db, provider, prompt_tokens=0, completion_tokens=0, status="rate_limited",
                 **meter,
             )
             raise
@@ -561,6 +571,7 @@ async def build_report(
                 evaluation.final_score
             )
 
+    session.status_note = None  # whatever it was waiting for is over
     report = Report(session_id=session_id, **summarize(per_topic_scores))
     # A redelivered task can race the original to this point (the session's
     # report is unique). Same savepoint pattern as evaluations: the loser
@@ -668,17 +679,157 @@ def describe_failure(stage: str, exc: Exception) -> str:
 async def give_up_resume(
     db: AsyncSession, resume_id: uuid.UUID, exc: Exception | None = None
 ) -> None:
-    """Retries exhausted on a parse: say so, and say *why*.
+    """Retries exhausted on a parse: read it by keyword, or say *why* not.
 
-    Leaving it `pending` makes the UI spin forever; marking it `failed` without
-    a reason makes it spin and then shrug. The reason is what turns this into
-    something the person can act on.
+    The provider being unavailable is not the résumé's fault, so the skills the
+    question bank knows are read straight from the text and the interview can
+    go ahead. Only when none match is the résumé marked `failed`. Leaving it
+    `pending` would make the UI spin forever; `failed` without a reason makes it
+    spin and then shrug. The reason is what turns it into something to act on.
     """
     resume = await db.get(Resume, resume_id)
-    if resume is not None and resume.parse_status != ParseStatus.parsed:
-        resume.parse_status = ParseStatus.failed
-        resume.failure_reason = describe_failure("Reading your resume", exc) if exc else None
-        await db.flush()
+    if resume is None or resume.parse_status == ParseStatus.parsed:
+        return
+    if exc is not None and settings.PROVIDER_FALLBACK_ENABLED:
+        found = question_bank.find_skills(resume.text_content or "")
+        if found:
+            await db.execute(delete(ExtractedSkill).where(ExtractedSkill.resume_id == resume_id))
+            for skill in found:
+                db.add(
+                    ExtractedSkill(
+                        resume_id=resume_id,
+                        name=skill.name,
+                        # Lower than a model's: a keyword proves the word is on
+                        # the page, not how well the résumé supports it.
+                        confidence=KEYWORD_SKILL_CONFIDENCE,
+                        evidence_span=skill.evidence_span,
+                    )
+                )
+            resume.parse_status = ParseStatus.parsed
+            resume.failure_reason = None
+            await db.flush()
+            return
+    resume.parse_status = ParseStatus.failed
+    resume.failure_reason = describe_failure("Reading your resume", exc) if exc else None
+    await db.flush()
+
+
+#: Confidence given to a skill found by keyword rather than by the model.
+KEYWORD_SKILL_CONFIDENCE = 0.5
+
+
+async def give_up_generation(
+    db: AsyncSession, session_id: uuid.UUID, exc: Exception
+) -> None:
+    """Retries exhausted writing questions: use the question bank instead.
+
+    The interview goes ahead on hand-written questions for the skills the
+    résumé names, each marked as from the bank. With the fallback switched off
+    this is `give_up_session`, as before.
+    """
+    if not settings.PROVIDER_FALLBACK_ENABLED:
+        await give_up_session(
+            db, session_id, describe_failure("Generating your questions", exc)
+        )
+        return
+
+    session = await db.get(InterviewSession, session_id)
+    if session is None or session.state not in (
+        SessionState.CREATED,
+        SessionState.PARSING,
+        SessionState.GENERATING_QS,
+    ):
+        return  # another delivery got there first
+
+    skill_names: list[str] = []
+    if session.resume_id is not None:
+        resume = await db.get(Resume, session.resume_id)
+        skills = list(
+            await db.scalars(
+                select(ExtractedSkill)
+                .where(ExtractedSkill.resume_id == session.resume_id)
+                .order_by(ExtractedSkill.confidence.desc())
+            )
+        )
+        skill_names = [s.name for s in skills]
+        if resume is not None:
+            skill_names += [s.name for s in question_bank.find_skills(resume.text_content or "")]
+    # A job description says what the interview is for; its skills go first.
+    if session.job_description:
+        skill_names = [
+            s.name for s in question_bank.find_skills(session.job_description)
+        ] + skill_names
+
+    await db.execute(delete(Question).where(Question.session_id == session_id))
+    for ordinal, (topic, q) in enumerate(question_bank.pick_questions(skill_names)):
+        db.add(
+            Question(
+                session_id=session_id,
+                ordinal=ordinal,
+                text=q.text,
+                difficulty=q.difficulty,
+                topic=topic,
+                expected_concepts=list(q.expected_concepts),
+                reference_answer=q.reference_answer,
+                prompt_version=question_bank.BANK_VERSION,
+                grounded=False,
+                grounding_status=GroundingStatus.QUESTION_BANK,
+            )
+        )
+
+    # Walk the FSM the way a generation would; each step is a legal edge.
+    for step in (SessionState.PARSING, SessionState.GENERATING_QS, SessionState.READY):
+        if session.state != step and can_transition(session.state, step):
+            SessionService.transition(session, step)
+    session.prompt_version = question_bank.BANK_VERSION
+    session.model_name = question_bank.BANK_VERSION
+    await db.flush()
+
+
+async def hold_for_provider(
+    db: AsyncSession,
+    session_id: uuid.UUID,
+    exc: Exception,
+    *,
+    now: datetime | None = None,
+) -> None:
+    """Retries exhausted grading: keep the answers waiting, don't fail them.
+
+    The answers are saved and nothing is wrong with them; the provider is out
+    of quota or down. The session stays EVALUATING with a note saying so, and
+    the reaper re-dispatches grading every REAPER_EVALUATING_AFTER_MINUTES
+    until it succeeds. Only after GRADING_WAIT_HOURS — longer than a daily
+    quota takes to reset — is the session failed.
+    """
+    session = await db.get(InterviewSession, session_id)
+    if session is None or session.state != SessionState.EVALUATING:
+        return
+    now = now or datetime.now(UTC)
+    started = session.created_at
+    if started is not None and started.tzinfo is None:
+        started = started.replace(tzinfo=UTC)  # SQLite hands back naive datetimes
+    waited_too_long = started is None or now - started > timedelta(
+        hours=settings.GRADING_WAIT_HOURS
+    )
+    if not settings.PROVIDER_FALLBACK_ENABLED or waited_too_long:
+        await give_up_session(db, session_id, describe_failure("Grading your answers", exc))
+        return
+    session.status_note = describe_wait(exc)
+    await db.flush()
+
+
+def describe_wait(exc: Exception) -> str:
+    """What the candidate reads while grading waits on the provider."""
+    if isinstance(exc, LLMRateLimited):
+        why = "the AI provider's daily request limit has been reached"
+    elif isinstance(exc, LLMOverloaded):
+        why = "the AI provider is overloaded right now"
+    else:
+        why = "the AI provider is not responding right now"
+    return (
+        f"Your answers are saved. Grading is paused because {why}; it resumes "
+        f"automatically, usually within a few hours. You can close this page."
+    )
 
 
 async def give_up_session(db: AsyncSession, session_id: uuid.UUID, reason: str) -> None:
