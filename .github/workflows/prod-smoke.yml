@@ -1,0 +1,67 @@
+# A daily check that the live site still works end to end, so a broken deploy
+# is found here and not by a recruiter.
+#
+# It walks the read-only demo: sign in as the demo candidate and recruiter,
+# open the sample report, the skill map, the review queue, calibration and the
+# public share link. The demo makes no model calls, so this spends no AI quota
+# and writes nothing.
+#
+# Set two repository variables (Settings → Secrets and variables → Actions →
+# Variables):
+#   API_BASE_URL   e.g. https://<your-service>.onrender.com/api/v1
+#   SITE_URL       e.g. https://<your-site>.vercel.app
+# Without API_BASE_URL this does nothing. The backend needs DEMO_ENABLED=true.
+name: prod-smoke
+
+on:
+  schedule:
+    - cron: "30 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      API: ${{ vars.API_BASE_URL }}
+      SITE: ${{ vars.SITE_URL }}
+    steps:
+      - name: Check the live site through the demo
+        run: |
+          set -euo pipefail
+          if [ -z "$API" ]; then echo "API_BASE_URL is not set; skipping."; exit 0; fi
+
+          # A sleeping free instance takes about a minute to wake.
+          curl -fsS --retry 3 --retry-all-errors --max-time 120 "$API/health" > /dev/null
+          echo "✓ health"
+
+          demo() {
+            curl -fsS --max-time 60 -X POST "$API/auth/demo" \
+              -H 'Content-Type: application/json' -d "{\"role\":\"$1\"}"
+          }
+          get() { curl -fsS --max-time 60 -H "Authorization: Bearer $1" "$API$2"; }
+
+          cand=$(demo candidate)
+          ct=$(jq -r .access_token <<<"$cand")
+          sid=$(jq -r .next <<<"$cand" | sed 's#.*/##')
+          get "$ct" "/sessions/$sid/report" | jq -e '.overall >= 0' > /dev/null
+          echo "✓ sample report"
+          get "$ct" "/skill-map" | jq -e '.skills | length > 0' > /dev/null
+          echo "✓ skill map"
+
+          rt=$(demo recruiter | jq -r .access_token)
+          get "$rt" "/recruiter/evaluations" | jq -e '.total >= 1' > /dev/null
+          echo "✓ review queue"
+          get "$rt" "/recruiter/calibration" | jq -e '.overridden >= 1' > /dev/null
+          echo "✓ calibration"
+
+          curl -fsS --max-time 60 "$API/shared/alex-morgan-sample" | jq -e '.overall >= 0' > /dev/null
+          echo "✓ public share link"
+
+          if [ -n "$SITE" ]; then
+            curl -fsS --max-time 60 "$SITE" | grep -q "InterviewIQ"
+            curl -fsS --max-time 60 -o /dev/null "$SITE/r/alex-morgan-sample"
+            echo "✓ site and share page"
+          fi

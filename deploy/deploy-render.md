@@ -83,6 +83,22 @@ POSTGRES_DB=neondb POSTGRES_SSLMODE=require POSTGRES_PORT=5432 \
   .venv/Scripts/python -m app.cli create-recruiter demo-recruiter@example.com
 ```
 
+## 6. Optional: a daily check of the live site
+
+`.github/workflows/prod-smoke.yml` runs every morning (and on demand from the Actions
+tab). It signs in to the read-only demo and opens the sample report, the skill map, the
+review queue, calibration and the public share link, then loads the site and its share
+page. The demo makes no model calls, so the check spends no AI quota and writes nothing.
+
+In GitHub → **Settings → Secrets and variables → Actions → Variables**, add:
+
+- `API_BASE_URL` = `https://interviewiq-api.onrender.com/api/v1`
+- `SITE_URL` = the Vercel URL (optional: without it only the API is checked)
+
+The backend needs `DEMO_ENABLED=true` (set in `render.yaml`). Without `API_BASE_URL`
+the workflow skips itself. The demo reseeds itself at startup whenever its content
+version changes, so a deploy that changes the demo needs no shell.
+
 ## Troubleshooting
 
 | Symptom | Cause |

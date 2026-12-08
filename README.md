@@ -34,12 +34,21 @@ and when the two disagree, a recruiter decides instead of the system guessing.
 - Answer a timed set of questions written for *those* skills, not a generic question bank.
   Paste a job description and the questions target what the résumé doesn't already cover.
 - Get a report: an overall score, scores by topic, strengths, gaps, and a downloadable PDF.
+  Share it through a scores-only public link, and revoke the link whenever you like.
+- See **My skills** across every interview: which skills are demonstrated, developing or
+  weak, with the answers behind each one and the résumé skills nobody has asked about yet.
+- **Practise the gap.** One click starts a short interview on your weak topics, aimed at
+  the concepts you missed last time.
+- Delete a résumé, or your whole account and everything in it, from **Account & data**.
 
 **For recruiters**
 
 - See every interview and open any session to read the answers.
 - Work through a **review queue** that holds only the answers the two graders disagreed
-  on, and set the final score with a note.
+  on, and set the final score with a note. Each answer highlights the sentences the
+  rule-based check matched to each expected concept.
+- Open any candidate's **skill map** from one of their interviews.
+- See on the **calibration** page how far overrides move the graders, overall and by topic.
 - See advisory **integrity signals** (pasted or unusually fast answers) and a **cost
   ledger** of every AI call.
 
@@ -142,7 +151,8 @@ a job that is retried or delivered twice can never score an answer twice.
   when one is overloaded.
 - **Defensible scoring.** Expected concepts are set before answering, grading runs at
   temperature 0, and an offline evaluation harness measures grader agreement against
-  hand-labelled answers (Cohen's κ).
+  hand-labelled answers (Cohen's κ). Every recruiter override keeps the graders' original
+  score, so overrides measure grader error and can be exported as new labelled examples.
 - **Prompt-injection defence.** Candidate text is fenced off as data, scanned for
   injection attempts, and checked on output. A suspected injection goes to a human and is
   never shown to the candidate.
@@ -154,9 +164,10 @@ a job that is retried or delivered twice can never score an answer twice.
 - **Runs on a free tier.** The whole backend (API, worker, Redis and an embedding model)
   fits in one 512 MB container. Memory was profiled and tuned to cut the grading peak
   from 559 MB to under 400 MB.
-- **Tested end to end.** 380+ backend tests (complete interviews over HTTP, AI outages,
+- **Tested end to end.** 450+ backend tests (complete interviews over HTTP, AI outages,
   a worker dying mid-grading), frontend unit tests, Playwright browser tests, and CI that
-  runs every migration against real Postgres. Load-tested at 20 concurrent candidates
+  runs every migration against real Postgres. A daily workflow walks the live demo to
+  catch a broken deploy. Load-tested at 20 concurrent candidates
   with every API endpoint under 80 ms at p95.
 
 ---

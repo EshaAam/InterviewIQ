@@ -51,8 +51,11 @@ so each environment needs its own build. Run it with the rest of the stack via
 | `src/app/login` | Sign in / register. |
 | `src/app/(app)/` | Everything behind a token. The folder's layout resolves the user once. |
 | `src/app/(app)/interview` | Candidate: paste résumé → questions → timed interview. |
-| `src/app/(app)/reports/[sessionId]` | Candidate report. |
-| `src/app/(app)/recruiter/*` | Recruiter: sessions, review queue, costs (role-gated). |
+| `src/app/(app)/reports/[sessionId]` | Candidate report, with practice and share controls. |
+| `src/app/(app)/skills` | Candidate: skills across every graded interview. |
+| `src/app/(app)/account` | Account & data: delete a résumé or the whole account. |
+| `src/app/(app)/recruiter/*` | Recruiter: sessions, candidate skill maps, review queue, calibration, costs (role-gated). |
+| `src/app/r/[token]` | A shared report, public and scores only. Outside `(app)`, so it needs no sign-in. |
 | `src/lib/api.ts` | The only file that talks to the backend (token refresh on 401). |
 | `src/lib/auth.ts` | Token storage. Dependency-free on purpose. |
 | `src/lib/use-user.ts` | Who is signed in (`GET /auth/me`), and where each role lands. |
