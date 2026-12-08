@@ -7,6 +7,7 @@
     python -m app.cli ingest-kb
     python -m app.cli label-grading
     python -m app.cli seed-demo [--reset]
+    python -m app.cli export-overrides --out eval/golden/overrides.jsonl
 
 In Docker: `docker compose exec api python -m app.cli create-recruiter ...`.
 
@@ -80,6 +81,59 @@ async def _seed_demo(args: argparse.Namespace) -> str:
         wrote = await seed_demo(db, reset=args.reset)
         await db.commit()
     return "Seeded the demo accounts." if wrote else "The demo is already seeded."
+
+
+async def overrides_as_golden(db: AsyncSession) -> list:
+    """Recruiter overrides as golden-set candidates, for a person to vet.
+
+    Each override is a human score on a real answer, the cheapest source of new
+    labelled data there is. Labels snap to the golden set's 0/0.25/.../1 scale.
+    """
+    from sqlalchemy import select
+
+    from app.eval.golden import GoldenItem
+    from app.models import Answer, Evaluation, Question
+
+    rows = (
+        await db.execute(
+            select(Evaluation, Question, Answer)
+            .join(Answer, Evaluation.answer_id == Answer.id)
+            .join(Question, Answer.question_id == Question.id)
+            .where(Evaluation.overridden_by_id.is_not(None))
+            .order_by(Evaluation.updated_at)
+        )
+    ).all()
+    return [
+        GoldenItem(
+            id=f"ov-{ev.id.hex[:8]}",
+            topic=q.topic.lower(),
+            question=q.text,
+            expected_concepts=q.expected_concepts,
+            answer=a.text,
+            label=round(ev.final_score * 4) / 4,
+            labeled_by="human",
+            note=ev.override_note or "recruiter override",
+        )
+        for ev, q, a in rows
+        if q.expected_concepts
+    ]
+
+
+async def _export_overrides(args: argparse.Namespace) -> str:
+    """Nothing is added to the golden set itself: read the file, keep what
+    holds up, then append it."""
+    import json
+    from pathlib import Path
+
+    async with async_session_factory() as db:
+        items = await overrides_as_golden(db)
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(
+        "".join(json.dumps(i.model_dump(), ensure_ascii=False) + "\n" for i in items),
+        encoding="utf-8",
+    )
+    return f"Wrote {len(items)} override(s) to {out}. Vet them before adding to the golden set."
 
 
 # --- evaluation ------------------------------------------------------------
@@ -427,6 +481,11 @@ def main() -> None:
         "--reset", action="store_true", help="delete the demo accounts first and reseed"
     )
 
+    export = commands.add_parser(
+        "export-overrides", help="write recruiter overrides as golden-set candidates"
+    )
+    export.add_argument("--out", default="eval/golden/overrides.candidates.jsonl")
+
     run_eval = commands.add_parser("eval-grading", help="score the golden set, print metrics")
     run_eval.add_argument(
         "--runs", type=int, default=1, help="grade each item N times to measure stability"
@@ -506,6 +565,8 @@ def main() -> None:
     match args.command:
         case "create-recruiter" | "promote":
             print(asyncio.run(_run_user_command(args)))
+        case "export-overrides":
+            print(asyncio.run(_export_overrides(args)))
         case "seed-demo":
             print(asyncio.run(_seed_demo(args)))
         case "eval-grading":

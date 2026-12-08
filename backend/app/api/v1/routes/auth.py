@@ -6,7 +6,10 @@ HTTP. Token minting lives in core.security; user rules live in UserService.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, status
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import delete, select
 
 from app.api.deps import CurrentUser, DbSession
 from app.core.config import settings
@@ -16,8 +19,11 @@ from app.core.security import (
     create_access_token,
     create_refresh_token,
     decode_token,
+    verify_password,
 )
+from app.models import Resume, User
 from app.schemas.auth import (
+    DeleteAccountRequest,
     DemoLogin,
     DemoLoginRequest,
     LoginRequest,
@@ -26,6 +32,7 @@ from app.schemas.auth import (
     TokenPair,
     UserRead,
 )
+from app.services.storage import FileStorage, get_storage
 from app.services.user_service import (
     EmailAlreadyRegistered,
     InvalidCredentials,
@@ -120,3 +127,25 @@ async def refresh(payload: RefreshRequest, db: DbSession) -> TokenPair:
 @router.get("/me", response_model=UserRead)
 async def me(user: CurrentUser) -> UserRead:
     return UserRead.model_validate(user)
+
+
+@router.post("/delete-account", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_account(
+    payload: DeleteAccountRequest,
+    user: CurrentUser,
+    db: DbSession,
+    storage: Annotated[FileStorage, Depends(get_storage)],
+) -> None:
+    """Delete the account and everything it owns. Asks for the password again
+    so a borrowed, signed-in browser cannot do it.
+
+    Uploaded files go first, then the user row: résumés, skills, interviews,
+    questions, answers, grades and reports cascade with it in the database.
+    Cost-ledger rows stay, detached (`user_id` set to null), so the provider
+    bill still adds up.
+    """
+    if not verify_password(payload.password, user.hashed_password):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Password is incorrect")
+    for uri in await db.scalars(select(Resume.file_uri).where(Resume.user_id == user.id)):
+        await storage.delete(uri)
+    await db.execute(delete(User).where(User.id == user.id))

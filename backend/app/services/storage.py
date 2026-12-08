@@ -21,6 +21,10 @@ class FileStorage(Protocol):
         """Store `data` under `key` and return a URI that identifies it."""
         ...
 
+    async def delete(self, uri: str) -> None:
+        """Remove what `save` returned. Unknown or missing URIs are ignored."""
+        ...
+
 
 class LocalFileStorage:
     """Files on local disk under `root`. URIs look like `local://resumes/…`."""
@@ -36,6 +40,13 @@ class LocalFileStorage:
             raise ValueError(f"storage key escapes the root: {key}")
         await asyncio.to_thread(self._write, path, data)
         return f"local://{key}"
+
+    async def delete(self, uri: str) -> None:
+        if not uri.startswith("local://"):
+            return  # e.g. "inline://text": nothing was written to disk
+        path = (self.root / uri.removeprefix("local://")).resolve()
+        if path.is_relative_to(self.root.resolve()):
+            await asyncio.to_thread(path.unlink, missing_ok=True)
 
     @staticmethod
     def _write(path: Path, data: bytes) -> None:

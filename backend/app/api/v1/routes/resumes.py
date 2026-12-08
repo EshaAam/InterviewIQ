@@ -129,3 +129,20 @@ async def get_resume(
         failure_reason=resume.failure_reason,
         skills=[SkillRead.model_validate(s) for s in skills],
     )
+
+
+@router.delete("/{resume_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_resume(
+    resume_id: uuid.UUID, db: DbSession, user: CurrentUser, storage: Storage
+) -> None:
+    """Delete a résumé: the stored file, its text and its extracted skills.
+
+    Interviews built from it stay (their `resume_id` is set to null), so a
+    candidate's results do not vanish with the document.
+    """
+    resume = await db.get(Resume, resume_id)
+    if resume is None or resume.user_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Resume not found")
+    await storage.delete(resume.file_uri)
+    await db.delete(resume)
+    await db.flush()

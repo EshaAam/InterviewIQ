@@ -19,6 +19,7 @@ Safety, enforced elsewhere:
 
 from __future__ import annotations
 
+import re
 import secrets
 import uuid
 from dataclasses import dataclass
@@ -52,10 +53,14 @@ from app.models.question import GroundingStatus
 from app.models.resume import ParseStatus
 from app.models.user import UserRole
 from app.services.citations import text_hash
+from app.services.grading import split_sentences
 from app.services.pipeline import summarize
 from app.services.scoring import llm_coverage_score, reconcile
 
-DEMO_VERSION = "demo-v1"
+#: Bump whenever the content below changes. A deployed demo seeded with an
+#: older version is replaced at the next startup: free hosts have no shell to
+#: run `seed-demo --reset` on.
+DEMO_VERSION = "demo-v2"
 
 _RESUME = """Alex Morgan — Backend Engineer
 
@@ -105,6 +110,8 @@ class _QA:
     # (kb topic, heading words) to cite, when the knowledge base is loaded.
     source: tuple[str, str] | None = None
     difficulty: str = "medium"
+    # (human score, note): a recruiter already reviewed this answer.
+    override: tuple[float, str] | None = None
 
 
 _FIRST = [
@@ -178,6 +185,11 @@ _FIRST = [
         clarity=0.7,
         seconds=150,
         source=("sql", "Indexes"),
+        override=(
+            0.3,
+            "Knows an index avoids a full scan, but no composite index, write cost or "
+            "EXPLAIN. Partial credit.",
+        ),
     ),
     _QA(
         "Docker",
@@ -355,6 +367,39 @@ _SECOND = [
 ]
 
 
+#: Fixed so the demo's public link survives a reseed: /r/alex-morgan-sample.
+DEMO_SHARE_TOKEN = "alex-morgan-sample"
+
+_WORD = re.compile(r"[a-z0-9]{4,}")
+
+
+def _stems(text: str) -> set[str]:
+    return {w.rstrip("s") for w in _WORD.findall(text.lower())}
+
+
+def _matched_sentences(qa: _QA) -> dict[str, str]:
+    """The highlight for each concept the demo answer covers.
+
+    Live grading finds these with the embedding model (`grading.concept_evidence`).
+    The seed runs in the API process, which does not load that model, so the
+    demo picks the sentence sharing the most words with the concept instead.
+    """
+    sentences = split_sentences(qa.answer)
+    if not sentences:
+        return {}
+    candidates: list[tuple[int, str, str]] = []
+    for concept in qa.concepts:
+        want = _stems(concept)
+        best = max(sentences, key=lambda s: len(want & _stems(s)))
+        if overlap := len(want & _stems(best)):
+            candidates.append((overlap, concept, best))
+    # The highlights are the rule-based pass's view, so show as many concepts
+    # as its score says it found (0.25 of four is one), strongest matches first.
+    keep = round(qa.deterministic * len(qa.concepts))
+    candidates.sort(key=lambda c: -c[0])
+    return {concept: sentence for _, concept, sentence in candidates[:keep]}
+
+
 async def _kb_snapshot(db: AsyncSession, topic: str, words: str) -> dict | None:
     """A cited passage from the knowledge base, if it is loaded."""
     row = (
@@ -390,6 +435,8 @@ async def _add_interview(
     resume_id: uuid.UUID,
     items: list[_QA],
     started: datetime,
+    reviewer_id: uuid.UUID,
+    share_token: str | None = None,
 ) -> InterviewSession:
     session = InterviewSession(
         user_id=user_id,
@@ -447,6 +494,7 @@ async def _add_interview(
         await db.flush()
 
         first = llm_coverage_score(list(qa.coverage))
+        reviewed = qa.override is not None
         result = reconcile(
             [first, *qa.reruns],
             qa.deterministic,
@@ -462,9 +510,13 @@ async def _add_interview(
                     "clarity": qa.clarity,
                 },
                 deterministic_score=qa.deterministic,
-                final_score=result.final_score,
+                final_score=qa.override[0] if reviewed else result.final_score,
+                original_final_score=result.final_score if reviewed else None,
+                overridden_by_id=reviewer_id if reviewed else None,
+                override_note=qa.override[1] if reviewed else None,
                 confidence=result.confidence,
-                needs_review=result.needs_review,
+                needs_review=result.needs_review and not reviewed,
+                concept_evidence=_matched_sentences(qa),
                 model_name=DEMO_VERSION,
                 temperature=0.0,
                 prompt_version=DEMO_VERSION,
@@ -472,11 +524,22 @@ async def _add_interview(
                 created_at=clock + timedelta(minutes=3),
             )
         )
-        needs_review = needs_review or result.needs_review
-        per_topic.setdefault(qa.topic, []).append(result.final_score)
+        needs_review = needs_review or (result.needs_review and not reviewed)
+        per_topic.setdefault(qa.topic, []).append(
+            qa.override[0] if reviewed else result.final_score
+        )
 
     finished = clock + timedelta(minutes=3)
-    db.add(Report(session_id=session.id, created_at=finished, **summarize(per_topic)))
+    shared = share_token is not None and not needs_review
+    db.add(
+        Report(
+            session_id=session.id,
+            created_at=finished,
+            share_token=share_token if shared else None,
+            shared_at=finished if shared else None,
+            **summarize(per_topic),
+        )
+    )
     # Written directly: seeding a finished interview, not walking one through.
     session.state = (
         SessionState.NEEDS_HUMAN_REVIEW if needs_review else SessionState.COMPLETED
@@ -502,13 +565,19 @@ async def seed_demo(db: AsyncSession, *, reset: bool = False) -> bool:
 
     Returns True if interviews were written, False if they already existed.
     `reset` deletes the demo accounts (and, by cascade, everything they own)
-    first: use it after changing the content above.
+    first. It happens on its own when the stored demo is an older DEMO_VERSION.
     """
-    if reset:
+    stored = await db.scalar(
+        select(InterviewSession.prompt_version)
+        .join(User, InterviewSession.user_id == User.id)
+        .where(User.email == DEMO_CANDIDATE_EMAIL)
+        .limit(1)
+    )
+    if reset or (stored is not None and stored != DEMO_VERSION):
         await db.execute(delete(User).where(User.email.in_(DEMO_EMAILS)))
         await db.flush()
 
-    await _ensure_user(db, DEMO_RECRUITER_EMAIL, UserRole.recruiter)
+    recruiter, _ = await _ensure_user(db, DEMO_RECRUITER_EMAIL, UserRole.recruiter)
     candidate, _ = await _ensure_user(db, DEMO_CANDIDATE_EMAIL, UserRole.candidate)
     existing = await db.scalar(
         select(InterviewSession.id).where(InterviewSession.user_id == candidate.id).limit(1)
@@ -537,10 +606,12 @@ async def seed_demo(db: AsyncSession, *, reset: bool = False) -> bool:
     await _add_interview(
         db, user_id=candidate.id, resume_id=resume.id, items=_FIRST,
         started=now - timedelta(days=14, hours=3),
+        reviewer_id=recruiter.id, share_token=DEMO_SHARE_TOKEN,
     )
     await _add_interview(
         db, user_id=candidate.id, resume_id=resume.id, items=_SECOND,
         started=now - timedelta(days=2, hours=5),
+        reviewer_id=recruiter.id,
     )
     return True
 

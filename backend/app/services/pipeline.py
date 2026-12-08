@@ -289,6 +289,11 @@ async def generate_questions(
         session.model_name = provider.name
         await db.flush()
 
+        # A practice interview: its topics, and what was missed on them last
+        # time, steer both retrieval and the prompt.
+        focus = session.focus_topics or []
+        missed = await missed_concepts(db, session.user_id, focus) if focus else []
+
         # --- Grounding: retrieve source material for the extracted skills. ---
         # An empty context (RAG off, no skills, or nothing in the corpus clears
         # the relevance floor) falls through to the original prompt. Generation
@@ -314,7 +319,7 @@ async def generate_questions(
                 await db.flush()
 
             context = await build_context(
-                db, active, skills, extra_queries=session.jd_gaps or []
+                db, active, skills, extra_queries=[*(session.jd_gaps or []), *focus, *missed]
             )
 
             # Record what the corpus could not answer. The knowledge base was
@@ -336,6 +341,8 @@ async def generate_questions(
             )
         else:
             prompt = build_grounded_prompt(resume_text, context)
+        if focus:
+            prompt += focus_instruction(focus, missed)
 
         used: list[str] = []
         result: QuestionGenerationResult = await _complete_metered(
@@ -388,6 +395,49 @@ async def generate_questions(
         )
         await db.flush()
         return session
+
+
+#: A concept scored below this last time is one to practise.
+MISSED_BELOW = 0.5
+MAX_MISSED_CONCEPTS = 8
+
+
+async def missed_concepts(
+    db: AsyncSession, user_id: uuid.UUID, topics: list[str]
+) -> list[str]:
+    """Concepts the user missed the last time each topic was asked, newest
+    first. Read from stored grades, so it costs no model call."""
+    wanted = {t.strip().lower() for t in topics}
+    rows = await db.execute(
+        select(Question.topic, Evaluation.concept_coverage)
+        .join(Answer, Answer.question_id == Question.id)
+        .join(Evaluation, Evaluation.answer_id == Answer.id)
+        .join(InterviewSession, Question.session_id == InterviewSession.id)
+        .where(InterviewSession.user_id == user_id)
+        .order_by(Evaluation.created_at.desc())
+    )
+    seen_topics: set[str] = set()
+    missed: list[str] = []
+    for topic, coverage in rows.all():
+        key = topic.strip().lower()
+        if key not in wanted or key in seen_topics:
+            continue
+        seen_topics.add(key)  # only the latest answer per topic
+        missed += [c for c, v in (coverage or {}).items() if v < MISSED_BELOW]
+    return list(dict.fromkeys(missed))[:MAX_MISSED_CONCEPTS]
+
+
+def focus_instruction(topics: list[str], missed: list[str]) -> str:
+    text = (
+        "\n\nThis is a practice interview. Write every question on these topics "
+        f"only: {', '.join(topics)}."
+    )
+    if missed:
+        text += (
+            " Last time the candidate missed these concepts; make sure the questions "
+            f"test them: {'; '.join(missed)}."
+        )
+    return text
 
 
 # --- stage 3: evaluate one answer ---
@@ -496,6 +546,7 @@ async def evaluate_answer(
             temperature=0.0,
             prompt_version=PROMPT_VERSION,
             run_count=outcome.run_count,
+            concept_evidence=outcome.evidence or None,
         ),
     )
 
@@ -754,6 +805,8 @@ async def give_up_generation(
         skill_names = [s.name for s in skills]
         if resume is not None:
             skill_names += [s.name for s in question_bank.find_skills(resume.text_content or "")]
+    # A practice interview's topics come first of all.
+    skill_names = [*(session.focus_topics or []), *skill_names]
     # A job description says what the interview is for; its skills go first.
     if session.job_description:
         skill_names = [

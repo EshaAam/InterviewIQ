@@ -30,6 +30,9 @@ from app.models.session import SessionState
 from app.models.user import UserRole
 from app.schemas.interview import (
     AnswerDetail,
+    CalibrationOverride,
+    CalibrationRead,
+    CalibrationTopic,
     CitedSourceRead,
     CostSummary,
     EvaluationDetail,
@@ -275,6 +278,8 @@ async def review_queue(
                 sources=[
                     CitedSourceRead.model_validate(c) for c in citations.get(q.id, [])
                 ],
+                expected_concepts=q.expected_concepts or [],
+                concept_evidence=ev.concept_evidence or {},
             )
             for ev, q, a, email in rows
         ],
@@ -292,6 +297,9 @@ async def override_evaluation(
     if evaluation is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Evaluation not found")
 
+    if evaluation.original_final_score is None:
+        # Kept from the first override only: what the graders said.
+        evaluation.original_final_score = evaluation.final_score
     evaluation.final_score = payload.final_score
     evaluation.needs_review = False
     evaluation.overridden_by_id = recruiter.id
@@ -355,4 +363,75 @@ async def costs(
         failed_today=int(failed or 0),
         daily_token_budget=settings.USER_DAILY_TOKEN_BUDGET,
         recent=[LLMCallRead.model_validate(row) for row in recent],
+    )
+
+
+@router.get("/calibration", response_model=CalibrationRead)
+async def calibration(db: DbSession, viewer: CurrentUser) -> CalibrationRead:
+    """How far people move the graders, measured from recorded overrides.
+
+    Each override is a human label on a real answer. Its distance from the
+    reconciled score, from the rule-based pass and from the model's coverage is
+    the grader's error as people see it; per topic, it shows where the graders
+    drift. `cli export-overrides` turns the same rows into golden-set candidates.
+    """
+    base = (
+        select(Evaluation, Question.topic, Question.session_id)
+        .join(Answer, Evaluation.answer_id == Answer.id)
+        .join(Question, Answer.question_id == Question.id)
+        .join(InterviewSession, Question.session_id == InterviewSession.id)
+        .join(User, InterviewSession.user_id == User.id)
+    )
+    base = _scoped(base, viewer)
+    graded = await db.scalar(select(func.count()).select_from(base.subquery()))
+    rows = (
+        await db.execute(
+            base.where(Evaluation.overridden_by_id.is_not(None)).order_by(
+                Evaluation.updated_at.desc()
+            )
+        )
+    ).all()
+
+    def mean(values: list[float]) -> float | None:
+        return round(sum(values) / len(values), 4) if values else None
+
+    overrides: list[CalibrationOverride] = []
+    shifts: dict[str, list[float]] = {}
+    for ev, topic, session_id in rows:
+        coverage = list((ev.concept_coverage or {}).values())
+        model = sum(coverage) / len(coverage) if coverage else None
+        overrides.append(
+            CalibrationOverride(
+                evaluation_id=ev.id,
+                session_id=session_id,
+                topic=topic,
+                original=ev.original_final_score,
+                human=ev.final_score,
+                rule_based=ev.deterministic_score,
+                model=round(model, 4) if model is not None else None,
+                note=ev.override_note,
+                at=ev.updated_at,
+            )
+        )
+        if ev.original_final_score is not None:
+            shifts.setdefault(topic, []).append(ev.final_score - ev.original_final_score)
+
+    return CalibrationRead(
+        graded=graded or 0,
+        overridden=len(overrides),
+        mean_abs_vs_original=mean(
+            [abs(o.human - o.original) for o in overrides if o.original is not None]
+        ),
+        mean_abs_vs_rule_based=mean([abs(o.human - o.rule_based) for o in overrides]),
+        mean_abs_vs_model=mean(
+            [abs(o.human - o.model) for o in overrides if o.model is not None]
+        ),
+        by_topic=sorted(
+            (
+                CalibrationTopic(topic=t, overrides=len(v), mean_shift=round(sum(v) / len(v), 4))
+                for t, v in shifts.items()
+            ),
+            key=lambda c: (-c.overrides, c.topic),
+        ),
+        recent=overrides[:20],
     )

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.models.resume import ParseStatus
 from app.models.session import SessionState
@@ -130,6 +130,9 @@ class ReportRead(BaseModel):
     # Drawn from citations already on the questions — never retrieved afresh,
     # so a report shows what the interview actually used.
     study_links: list[StudyLink] = Field(default_factory=list)
+    # The public link, when the candidate has shared this report.
+    share_token: str | None = None
+    shared_at: datetime | None = None
 
 
 # --- Recruiter / human-review queue ---
@@ -166,6 +169,9 @@ class EvaluationReviewRead(BaseModel):
     # apart from "retrieval was off" and "the model cited nothing it was given".
     grounding_status: str = "unknown"
     sources: list[CitedSourceRead] = Field(default_factory=list)
+    expected_concepts: list[str] = Field(default_factory=list)
+    # concept -> the answer sentence the rule-based pass matched to it.
+    concept_evidence: dict[str, str] = Field(default_factory=dict)
 
 
 class EvaluationReviewPage(BaseModel):
@@ -188,6 +194,10 @@ class EvaluationDetail(BaseModel):
     llm_scores: dict
     overridden_by_id: uuid.UUID | None
     override_note: str | None
+    # The reconciled score before a recruiter changed it.
+    original_final_score: float | None = None
+    # concept -> the answer sentence the rule-based pass matched to it.
+    concept_evidence: dict[str, str] | None = None
 
 
 class IntegritySignalRead(BaseModel):
@@ -393,3 +403,65 @@ class CostSummary(BaseModel):
     failed_today: int
     daily_token_budget: int
     recent: list[LLMCallRead]
+
+
+# --- Practice, sharing, calibration ---
+
+
+Topic = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+
+
+class PracticeCreate(BaseModel):
+    """A practice interview on chosen topics, from the user's latest résumé."""
+
+    topics: list[Topic] = Field(min_length=1, max_length=5)
+
+
+class ShareRead(BaseModel):
+    token: str
+    shared_at: datetime
+
+
+class SharedReportRead(BaseModel):
+    """What a public share link shows: scores only. No answers, no email,
+    no integrity signals."""
+
+    overall: float
+    per_topic: dict[str, float]
+    strengths: list[str]
+    gaps: list[str]
+    human_reviewed: bool
+    questions: int
+    completed_at: datetime
+
+
+class CalibrationTopic(BaseModel):
+    topic: str
+    overrides: int
+    #: Mean of (human - original): positive means people score higher.
+    mean_shift: float
+
+
+class CalibrationOverride(BaseModel):
+    evaluation_id: uuid.UUID
+    session_id: uuid.UUID
+    topic: str
+    original: float | None
+    human: float
+    rule_based: float
+    model: float | None
+    note: str | None
+    at: datetime
+
+
+class CalibrationRead(BaseModel):
+    """How far recruiters move the graders, from overrides already recorded."""
+
+    graded: int
+    overridden: int
+    #: Mean |human - score| against each grader and the reconciled score.
+    mean_abs_vs_original: float | None
+    mean_abs_vs_rule_based: float | None
+    mean_abs_vs_model: float | None
+    by_topic: list[CalibrationTopic]
+    recent: list[CalibrationOverride]

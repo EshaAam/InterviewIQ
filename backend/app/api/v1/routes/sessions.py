@@ -7,6 +7,7 @@ through `SessionService`, and the interview deadline is enforced server-side.
 
 from __future__ import annotations
 
+import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
@@ -25,14 +26,17 @@ from app.models import (
     Resume,
     SessionState,
 )
+from app.models.resume import ParseStatus
 from app.schemas.interview import (
     AnswerCreate,
     AnswerRead,
+    PracticeCreate,
     QuestionRead,
     ReportRead,
     SessionCreate,
     SessionRead,
     SessionSummary,
+    ShareRead,
 )
 from app.services import dictation
 from app.services.reports import pdf_response, render_session_pdf, to_report_read
@@ -113,6 +117,41 @@ async def create_session(
     # session in CREATED forever. (If the publish itself fails after the
     # commit, the reaper re-dispatches the session later.)
     await db.commit()
+    await dispatcher.generate_questions(session.id)
+    return await _to_read(db, session)
+
+
+@router.post("/practice", response_model=SessionRead, status_code=status.HTTP_202_ACCEPTED)
+async def create_practice_session(
+    payload: PracticeCreate,
+    db: DbSession,
+    user: CurrentUser,
+    dispatcher: Dispatcher,
+    _budget: Annotated[None, Depends(require_budget)] = None,
+) -> SessionRead:
+    """A short interview on chosen topics, aimed at what was missed last time.
+
+    Uses the newest résumé the user has that was read successfully. Generation
+    adds the concepts missed on these topics before (see
+    `pipeline.missed_concepts`), so practice targets the gap rather than the
+    whole skill again.
+    """
+    resume = await db.scalar(
+        select(Resume)
+        .where(Resume.user_id == user.id, Resume.parse_status == ParseStatus.parsed)
+        .order_by(Resume.created_at.desc())
+        .limit(1)
+    )
+    if resume is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Upload a résumé before practising")
+
+    session = InterviewSession(
+        user_id=user.id,
+        resume_id=resume.id,
+        focus_topics=list(dict.fromkeys(payload.topics)),
+    )
+    db.add(session)
+    await db.commit()  # before dispatch, for the same reason as create_session
     await dispatcher.generate_questions(session.id)
     return await _to_read(db, session)
 
@@ -339,6 +378,34 @@ async def get_report(
             status.HTTP_404_NOT_FOUND, "Report not ready"
         )
     return await to_report_read(db, report)
+
+
+@router.post("/{session_id}/share", response_model=ShareRead)
+async def share_report(
+    session_id: uuid.UUID, db: DbSession, user: CurrentUser
+) -> ShareRead:
+    """Create (or return) the report's public link. Completed reports only:
+    a report still in review can change, and a shared link should not."""
+    session = await _load_owned_session(db, user.id, session_id)
+    report = await db.scalar(select(Report).where(Report.session_id == session.id))
+    if session.state != SessionState.COMPLETED or report is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only a completed report can be shared")
+    if report.share_token is None:
+        report.share_token = secrets.token_urlsafe(16)
+        report.shared_at = datetime.now(UTC)
+        await db.flush()
+    return ShareRead(token=report.share_token, shared_at=report.shared_at)
+
+
+@router.delete("/{session_id}/share", status_code=status.HTTP_204_NO_CONTENT)
+async def unshare_report(session_id: uuid.UUID, db: DbSession, user: CurrentUser) -> None:
+    """Revoke the public link. The old URL stops working at once."""
+    session = await _load_owned_session(db, user.id, session_id)
+    report = await db.scalar(select(Report).where(Report.session_id == session.id))
+    if report is not None:
+        report.share_token = None
+        report.shared_at = None
+        await db.flush()
 
 
 @router.get(

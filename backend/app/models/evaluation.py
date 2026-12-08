@@ -41,3 +41,8 @@ class Evaluation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="SET NULL"), default=None
     )
     override_note: Mapped[str | None] = mapped_column(Text, default=None)
+    # The reconciled score before the first override, kept so the calibration
+    # page can measure how far people move the graders.
+    original_final_score: Mapped[float | None] = mapped_column(Float, default=None)
+    # concept -> the answer sentence the rule-based pass matched to it.
+    concept_evidence: Mapped[dict | None] = mapped_column(JSON, default=None)

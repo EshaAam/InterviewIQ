@@ -16,6 +16,7 @@ sweep in `app.eval.recalibrate` can vary one without mutating global config.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 
@@ -29,7 +30,7 @@ from app.services.prompt_safety import (
     detect_injection,
     fence,
 )
-from app.services.scoring import coverage_ratio, llm_coverage_score, reconcile
+from app.services.scoring import cosine, coverage_ratio, llm_coverage_score, reconcile
 
 #: Confidence for a grade a human must confirm — the same value `reconcile`
 #: gives an unresolved divergence.
@@ -58,6 +59,8 @@ class GradeOutcome:
     #: Injection kinds found in the answer or echoed in the grader's output.
     #: Non-empty means the grade was sent to a human, whatever the scores said.
     injection: tuple[str, ...] = ()
+    #: concept -> the answer sentence the rule-based pass matched to it.
+    evidence: dict[str, str] = field(default_factory=dict)
 
 
 def build_prompt(
@@ -116,6 +119,46 @@ async def deterministic_pass(
     return coverage_ratio(vectors[0], vectors[1:], threshold=threshold)
 
 
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n+")
+#: Sentences shorter than this are fragments ("Yes.") that match nothing useful.
+_MIN_SENTENCE_CHARS = 12
+
+
+def split_sentences(text: str) -> list[str]:
+    parts = (p.strip() for p in _SENTENCE_END.split(text))
+    return [p for p in parts if len(p) >= _MIN_SENTENCE_CHARS]
+
+
+async def concept_evidence(
+    embedder: Embedder,
+    answer: str,
+    concepts: Sequence[str],
+    *,
+    threshold: float | None = None,
+) -> dict[str, str]:
+    """For each concept, the answer sentence closest to it, if close enough.
+
+    The same embedder and threshold as the deterministic pass, applied per
+    sentence. It shows a reviewer *where* the rule-based pass found a concept.
+    It is the rule-based pass's view, not the model's, and is labelled so.
+    """
+    sentences = split_sentences(answer)
+    if not sentences or not concepts:
+        return {}
+    floor = settings.EVAL_COVERAGE_THRESHOLD if threshold is None else threshold
+    vectors = await embedder.embed([*sentences, *concepts])
+    sentence_vecs, concept_vecs = vectors[: len(sentences)], vectors[len(sentences) :]
+    found: dict[str, str] = {}
+    for concept, cvec in zip(concepts, concept_vecs, strict=True):
+        best, score = max(
+            ((s, cosine(svec, cvec)) for s, svec in zip(sentences, sentence_vecs, strict=True)),
+            key=lambda pair: pair[1],
+        )
+        if score >= floor:
+            found[concept] = best
+    return found
+
+
 async def grade(
     *,
     question: str,
@@ -155,6 +198,9 @@ async def grade(
     deterministic = await deterministic_pass(
         embedder, answer, concept_list, coverage_threshold=coverage_threshold
     )
+    evidence = await concept_evidence(
+        embedder, answer, concept_list, threshold=coverage_threshold
+    )
     prompt = build_prompt(question, concept_list, answer, sources=sources)
 
     try:
@@ -171,6 +217,7 @@ async def grade(
             run_count=0,
             llm_available=False,
             injection=tuple(injection),
+            evidence=evidence,
         )
 
     def scored(result: AnswerEvaluationResult) -> dict[str, float]:
@@ -220,4 +267,5 @@ async def grade(
         concept_coverage=coverage_map,
         rubric=first.llm_scores.model_dump(),
         injection=tuple(injection),
+        evidence=evidence,
     )

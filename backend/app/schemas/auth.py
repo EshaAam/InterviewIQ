@@ -66,3 +66,7 @@ class DemoLogin(TokenPair):
     """A token pair for a demo account, plus the page worth opening first."""
 
     next: str
+
+
+class DeleteAccountRequest(BaseModel):
+    password: str

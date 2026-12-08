@@ -45,6 +45,8 @@ def _test_env(monkeypatch: pytest.MonkeyPatch) -> None:
     # baseline expected by tests for the disabled paths.
     monkeypatch.setattr(settings, "RAG_ENABLED", False)
     monkeypatch.setattr(settings, "VOICE_ENABLED", False)
+    monkeypatch.setattr(settings, "DEMO_ENABLED", False)
+    monkeypatch.setattr(settings, "PROVIDER_FALLBACK_ENABLED", True)
     # Pinned, not left on "auto": the suite must never reach for fastembed or
     # the network, and the hashing vectors are what the cosine assertions
     # in test_providers / test_evaluation_quality were written against.
