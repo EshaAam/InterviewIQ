@@ -100,8 +100,9 @@ test("a new candidate's skill map says there is nothing to map yet", async ({ pa
     .getByRole("link", { name: "My skills" })
     .click();
   await expect(page.getByText("Nothing to map yet")).toBeVisible();
-  // The way out of an empty map is an interview.
-  await page.getByRole("link", { name: "Start an interview" }).click();
+  // The way out of an empty map is an interview. Scoped to the page body: the
+  // footer has a "Start an interview" link of its own.
+  await page.getByRole("main").getByRole("link", { name: "Start an interview" }).click();
   await expect(page).toHaveURL(/\/interview$/);
 });
 
