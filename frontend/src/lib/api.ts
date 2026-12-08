@@ -151,6 +151,9 @@ export type Report = {
   human_reviewed: boolean;
   /** Passages behind the weakest topics. Empty when the interview was ungrounded. */
   study_links: StudyLink[];
+  /** The public link's token, while the report is shared. */
+  share_token: string | null;
+  shared_at: string | null;
 };
 
 /** Where a skill stands, from the most recent interview that asked about it. */
@@ -232,6 +235,9 @@ export type EvaluationReview = {
   grounded: boolean;
   grounding_status: GroundingStatus;
   sources: CitedSource[];
+  expected_concepts: string[];
+  /** concept -> the answer sentence the rule-based pass matched to it. */
+  concept_evidence: Record<string, string>;
 };
 
 /** A page of the review queue, plus how big the whole queue is. */
@@ -248,6 +254,10 @@ export type EvaluationDetail = {
   llm_scores: Record<string, number>;
   overridden_by_id: string | null;
   override_note: string | null;
+  /** The reconciled score before a recruiter changed it. */
+  original_final_score: number | null;
+  /** concept -> the answer sentence the rule-based pass matched to it. */
+  concept_evidence: Record<string, string> | null;
 };
 
 /** A hint for a human, never a verdict — and never applied to a score. */
@@ -590,6 +600,17 @@ export function createSession(
   });
 }
 
+/**
+ * A short interview on chosen topics, aimed at the concepts missed on them
+ * last time. Uses the newest résumé that was read successfully.
+ */
+export function startPractice(topics: string[]): Promise<Session> {
+  return apiFetch<Session>("/sessions/practice", {
+    method: "POST",
+    body: JSON.stringify({ topics: topics.slice(0, 5) }),
+  });
+}
+
 /** The signed-in user's own interviews, newest first. */
 export function listMySessions(): Promise<SessionSummary[]> {
   return apiFetch<SessionSummary[]>("/sessions");
@@ -770,3 +791,76 @@ export function getCosts(limit = 25): Promise<CostSummary> {
 }
 
 export type HealthResponse = { status: string; environment: string };
+
+// --- Sharing ---
+
+export type Share = { token: string; shared_at: string };
+
+/** Create (or return) a completed report's public link. */
+export function shareReport(sessionId: string): Promise<Share> {
+  return apiFetch<Share>(`/sessions/${sessionId}/share`, { method: "POST" });
+}
+
+/** Revoke it; the old URL stops working at once. */
+export function unshareReport(sessionId: string): Promise<void> {
+  return apiFetch<void>(`/sessions/${sessionId}/share`, { method: "DELETE" });
+}
+
+/** What a public link shows: scores only, no answers and no email. */
+export type SharedReport = {
+  overall: number;
+  per_topic: Record<string, number>;
+  strengths: string[];
+  gaps: string[];
+  human_reviewed: boolean;
+  questions: number;
+  completed_at: string;
+};
+
+export function getSharedReport(token: string): Promise<SharedReport> {
+  return apiFetch<SharedReport>(`/shared/${encodeURIComponent(token)}`, { skipAuth: true });
+}
+
+/** The page a share token opens, on this site. */
+export function shareUrl(token: string): string {
+  return `${window.location.origin}/r/${token}`;
+}
+
+// --- Calibration ---
+
+export type CalibrationOverride = {
+  evaluation_id: string;
+  session_id: string;
+  topic: string;
+  original: number | null;
+  human: number;
+  rule_based: number;
+  model: number | null;
+  note: string | null;
+  at: string;
+};
+
+export type Calibration = {
+  graded: number;
+  overridden: number;
+  mean_abs_vs_original: number | null;
+  mean_abs_vs_rule_based: number | null;
+  mean_abs_vs_model: number | null;
+  /** mean_shift = mean(human - original): positive means people score higher. */
+  by_topic: { topic: string; overrides: number; mean_shift: number }[];
+  recent: CalibrationOverride[];
+};
+
+export function getCalibration(): Promise<Calibration> {
+  return apiFetch<Calibration>("/recruiter/calibration");
+}
+
+// --- Account ---
+
+/** Delete the account and everything it owns. The password is asked again. */
+export function deleteAccount(password: string): Promise<void> {
+  return apiFetch<void>("/auth/delete-account", {
+    method: "POST",
+    body: JSON.stringify({ password }),
+  });
+}

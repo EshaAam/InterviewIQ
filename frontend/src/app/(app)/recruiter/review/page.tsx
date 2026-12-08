@@ -23,6 +23,7 @@ import {
   Shell,
   Skeleton,
 } from "@/components/ui";
+import { HighlightedAnswer } from "@/components/highlighted-answer";
 import { PageHero } from "@/components/page-hero";
 
 const PAGE_SIZE = 20;
@@ -230,9 +231,11 @@ function ExpandedReview({
 
       <h2 className="font-display text-xl leading-snug font-semibold">{item.question_text}</h2>
 
-      <div className="rounded-[14px] border border-line-soft bg-field px-4 py-3.5 text-[15px] leading-relaxed whitespace-pre-wrap">
-        {item.answer_text}
-      </div>
+      <HighlightedAnswer
+        text={item.answer_text}
+        concepts={item.expected_concepts}
+        evidence={item.concept_evidence}
+      />
 
       {/* The reviewer judges against the same passages the grader was given.
           Without them this screen asks a human to second-guess a decision

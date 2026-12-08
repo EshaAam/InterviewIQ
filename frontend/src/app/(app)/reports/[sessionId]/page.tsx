@@ -2,7 +2,7 @@
 
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Loader2, Target, Trophy } from "lucide-react";
+import { Loader2, Target, Trophy } from "lucide-react";
 import {
   describeError,
   getReport,
@@ -13,6 +13,8 @@ import {
 import { humanWhen, sessionName, toHundred } from "@/lib/format";
 import { isAbort, pollUntil, PollTimeout, WORKER_WAIT_MS } from "@/lib/poll";
 import { DownloadPdfButton } from "@/components/download-pdf-button";
+import { PracticeButton } from "@/components/practice-button";
+import { ShareReport } from "@/components/share-report";
 import { CountUp, ScoreRing, Stagger, StaggerItem } from "@/components/motion";
 import {
   BackLink,
@@ -258,13 +260,7 @@ export default function ReportPage({
                         </StaggerItem>
                       ))}
                     </Stagger>
-                    <Link href="/interview" className={buttonClass("primary", "md", "group w-full")}>
-                      Practise these again
-                      <ArrowRight
-                        aria-hidden="true"
-                        className="size-4 transition-transform duration-200 group-hover:translate-x-0.5"
-                      />
-                    </Link>
+                    <PracticeButton topics={gaps.map(([topic]) => topic)} />
                   </>
                 )}
               </Card>
@@ -293,6 +289,12 @@ export default function ReportPage({
                   </Stagger>
                 )}
               </Card>
+
+              <ShareReport
+                sessionId={sessionId}
+                initialToken={report.share_token}
+                completed={session.state === "COMPLETED"}
+              />
             </div>
           </div>
         </div>

@@ -44,9 +44,11 @@ export default function LoginPage() {
   const router = useRouter();
   // Someone who is already signed in has no business on this form.
   const { user } = useUser({ redirectTo: null });
+  // A demo sign-in navigates on its own; redirecting here too would race it.
+  const [demoStarting, setDemoStarting] = useState(false);
   useEffect(() => {
-    if (user) router.replace(destinationFor(user, nextParam()));
-  }, [user, router]);
+    if (user && !demoStarting) router.replace(destinationFor(user, nextParam()));
+  }, [user, router, demoStarting]);
   // A resume picked on the landing page, waiting for the account to land in.
   const pendingFile = usePendingResume();
   const [mode, setMode] = useState<"signin" | "register">("signin");
@@ -221,7 +223,7 @@ export default function LoginPage() {
           </form>
 
           <div className="mt-8 border-t border-line-soft pt-6">
-            <DemoButtons />
+            <DemoButtons onBusyChange={setDemoStarting} />
           </div>
         </motion.div>
 

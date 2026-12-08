@@ -1,7 +1,10 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SkillEvidence, SkillMap } from "@/lib/api";
 import { countByStatus, SkillMapView } from "./skill-map";
+
+// The practice button navigates; there is no app router in a unit test.
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 afterEach(cleanup);
 

@@ -32,9 +32,16 @@ const TONE = {
 export function DemoButtons({
   tone = "light",
   className = "",
+  onBusyChange,
 }: {
   tone?: keyof typeof TONE;
   className?: string;
+  /**
+   * Told when a demo sign-in starts and if it fails. A page that redirects
+   * signed-in visitors (the login page) uses it to stand aside, or its
+   * redirect would land after, and override, the demo's own destination.
+   */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState<DemoRole | null>(null);
@@ -44,9 +51,11 @@ export function DemoButtons({
   async function open(role: DemoRole) {
     setBusy(role);
     setError(null);
+    onBusyChange?.(true);
     try {
       router.push(await demoLogin(role));
     } catch (err) {
+      onBusyChange?.(false);
       setError(describeError(err, "Could not reach the server — try again in a minute."));
       setBusy(null);
     }

@@ -33,6 +33,7 @@ import {
   StatCard,
   StatusPill,
 } from "@/components/ui";
+import { HighlightedAnswer } from "@/components/highlighted-answer";
 import { PageHero } from "@/components/page-hero";
 
 type Overriding = { evaluation: EvaluationDetail; topic: string };
@@ -287,7 +288,13 @@ function QuestionCard({
 
       {question.answers.length === 0 && <p className="text-sm text-ink-3">Not answered.</p>}
       {question.answers.map((answer) => (
-        <AnswerBlock key={answer.id} answer={answer} onOverride={onOverride} onAccept={onAccept} />
+        <AnswerBlock
+          key={answer.id}
+          answer={answer}
+          concepts={question.expected_concepts}
+          onOverride={onOverride}
+          onAccept={onAccept}
+        />
       ))}
     </Card>
   );
@@ -295,10 +302,12 @@ function QuestionCard({
 
 function AnswerBlock({
   answer,
+  concepts,
   onOverride,
   onAccept,
 }: {
   answer: AnswerDetail;
+  concepts: string[];
   onOverride: (evaluation: EvaluationDetail) => void;
   onAccept: (evaluation: EvaluationDetail) => void;
 }) {
@@ -306,9 +315,11 @@ function AnswerBlock({
 
   return (
     <div className="flex flex-col gap-4 border-t border-line-soft pt-4">
-      <div className="rounded-[14px] border border-line-soft bg-field px-4 py-3.5 text-[15px] leading-relaxed whitespace-pre-wrap text-ink">
-        {answer.text}
-      </div>
+      <HighlightedAnswer
+        text={answer.text}
+        concepts={concepts}
+        evidence={evaluation?.concept_evidence}
+      />
 
       {/* Raw typing telemetry; the integrity box below interprets it. */}
       <div className="tabular flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-ink-3">

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AnimatePresence, motion, useMotionValueEvent, useScroll } from "motion/react";
-import { House, LayoutList, LogOut, Menu, Upload, X } from "lucide-react";
+import { House, LayoutList, LogOut, Menu, Upload, UserCog, X } from "lucide-react";
 import type { User } from "@/lib/auth";
 import { homeFor, loginHref, useSignOut } from "@/lib/use-user";
 import { Logo } from "./brand";
@@ -52,6 +52,7 @@ function linksFor(user: User | null, onLanding: boolean): NavLink[] {
         match: ["/recruiter/sessions", "/recruiter/candidates"],
       },
       { href: "/recruiter/review", label: "Review queue" },
+      { href: "/recruiter/calibration", label: "Calibration" },
       { href: "/recruiter/costs", label: "Costs" },
     ];
   }
@@ -362,6 +363,15 @@ function AccountMenu({ user }: { user: User }) {
             >
               <House aria-hidden="true" className="size-4 text-[#9ff0e6]" />
               Home
+            </Link>
+            <Link
+              role="menuitem"
+              href="/account"
+              onClick={() => setOpen(false)}
+              className={`${item} text-ink-on-dark hover:bg-white/10 hover:text-white`}
+            >
+              <UserCog aria-hidden="true" className="size-4 text-[#9ff0e6]" />
+              Account &amp; data
             </Link>
             <div className="my-1 h-px bg-white/10" />
             <button

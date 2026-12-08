@@ -21,6 +21,7 @@ import type {
 } from "@/lib/api";
 import { humanWhen, toHundred } from "@/lib/format";
 import { BarFill } from "@/components/motion";
+import { PracticeButton } from "@/components/practice-button";
 import { buttonClass, Card, Chip, EmptyState, type Tone } from "@/components/ui";
 
 /**
@@ -139,6 +140,13 @@ export function SkillMapView({
                 </li>
               ))}
             </ul>
+            {!forRecruiter && status !== "demonstrated" && (
+              <PracticeButton
+                topics={skills.map((skill) => skill.name)}
+                label={`Practise ${skills.length === 1 ? skills[0].name : "these skills"}`}
+                className="sm:max-w-80"
+              />
+            )}
           </Card>
         );
       })}
